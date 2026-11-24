@@ -6,6 +6,7 @@ import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -65,9 +66,11 @@ public class ADCTDCMerger {
     private double ahdcTotRollPower = 2.5;
     private double ahdcScJitterBaseNs = 0.0;
     private double ahdcScJitterLayerSlopeNs = 0.0;
+    private double ahdcScDelayBaseNs = 0.0;
     private double ahdcHcZsThr = 0.0;
     private double ahdcHcZsSig = 12.0;
     private double ahdcPileupExtraProb = 0.0;
+    private double ahdcBgOverlapDropProb = 0.0;
     private Random rng = new Random(20261118L);
 
     public static final int[] AHDC_LAYER_CODES = {11, 21, 22, 31, 32, 41, 42, 51};
@@ -232,6 +235,10 @@ public class ADCTDCMerger {
         this.ahdcScJitterLayerSlopeNs = slopeNs;
     }
 
+    public void setAhdcScDelayBaseNs(double delayNs) {
+        this.ahdcScDelayBaseNs = delayNs;
+    }
+
     public void setAhdcHcZsThr(double thr) {
         this.ahdcHcZsThr = thr;
     }
@@ -242,6 +249,10 @@ public class ADCTDCMerger {
 
     public void setAhdcPileupExtraProb(double prob) {
         this.ahdcPileupExtraProb = prob;
+    }
+
+    public void setAhdcBgOverlapDropProb(double prob) {
+        this.ahdcBgOverlapDropProb = prob;
     }
 
     public static int ahdcLayerIndex(int layer) {
@@ -821,9 +832,11 @@ public class ADCTDCMerger {
         }
         int layerIdx = ahdcLayerIndex(s.getLayer());
         if (layerIdx >= 0) {
+            double delayNs = hcAlpha * this.ahdcScDelayBaseNs;
             double sigmaNs = hcAlpha * (this.ahdcScJitterBaseNs + this.ahdcScJitterLayerSlopeNs * (layerIdx / 7.0));
-            if (sigmaNs > 0.0) {
-                double dtNs = Math.max(-3.0 * sigmaNs, Math.min(3.0 * sigmaNs, this.rng.nextGaussian() * sigmaNs));
+            if (sigmaNs > 0.0 || delayNs != 0.0) {
+                double jitterNs = (sigmaNs > 0.0) ? Math.max(-3.0 * sigmaNs, Math.min(3.0 * sigmaNs, this.rng.nextGaussian() * sigmaNs)) : 0.0;
+                double dtNs = delayNs + jitterNs;
                 shiftExcessCatmullRom(ex, nAct, dtNs / WF.PITCH, s.time > 0);
             }
         }
@@ -886,20 +899,16 @@ public class ADCTDCMerger {
         if(event.hasBank(bank)) signal.addAll(readWFs(detector, event.getBank(bank)));
 
         List<WF> survivingSignal = new ArrayList<>(signal.size());
-        int[] signalRowRemap = new int[signal.size()];
+        IdentityHashMap<WF, Integer> sigOrigIdx = new IdentityHashMap<>();
         boolean anySignalDropped = false;
         for (int i = 0; i < signal.size(); i++) {
             WF s = signal.get(i);
             if (hcAlpha > 0.0 && !applyHcSignalPhysics(s, hcAlpha)) {
-                signalRowRemap[i] = 0;
                 anySignalDropped = true;
                 continue;
             }
             survivingSignal.add(s);
-            signalRowRemap[i] = survivingSignal.size();
-        }
-        if (detector == DetectorType.AHDC && anySignalDropped) {
-            remapAhdcMcTrueHitn(signalRowRemap);
+            sigOrigIdx.put(s, i);
         }
 
         List<DGTZ> merged = new ArrayList<>(survivingSignal);
@@ -938,9 +947,26 @@ public class ADCTDCMerger {
                     else if(!s.hasDataBaseline()) {
                         if(allowThin && this.ahdcKeepOverlap < 1.0 && this.rng.nextDouble() >= this.ahdcKeepOverlap)
                             continue;
-                        b.markAsBackground();
-                        s.addBackground(b, shift, pq, this.ahdcTailScale, this.ahdcSigBase, this.ahdcPedShift, wfLog);
-                        s.setDataBaseline(true);
+                        Integer origIdx = (detector == DetectorType.AHDC) ? sigOrigIdx.get(s) : null;
+                        if (origIdx != null && hcAlpha > 0.0 && this.ahdcBgOverlapDropProb > 0.0
+                                && this.rng.nextDouble() < Math.min(0.8, hcAlpha * this.ahdcBgOverlapDropProb)) {
+                            merged.remove(s);
+                            anySignalDropped = true;
+                            b.markAsBackground();
+                            b.shift(shift);
+                            if (this.ahdcTailScale != 1.0)
+                                b.scaleExcess(pq, this.ahdcTailScale);
+                            if (this.ahdcPedShift != 0.0)
+                                b.shiftBaseline(this.ahdcPedShift);
+                            b.setDataBaseline(true);
+                            channels.put(ch, b);
+                            merged.add(b);
+                            wfLog.bgRows++;
+                        } else {
+                            b.markAsBackground();
+                            s.addBackground(b, shift, pq, this.ahdcTailScale, this.ahdcSigBase, this.ahdcPedShift, wfLog);
+                            s.setDataBaseline(true);
+                        }
                     }
                     else {
                         if(allowThin && this.ahdcKeepOverlap < 1.0 && this.rng.nextDouble() >= this.ahdcKeepOverlap)
@@ -950,6 +976,17 @@ public class ADCTDCMerger {
                     }
                 }
             }
+        }
+        if (detector == DetectorType.AHDC && anySignalDropped) {
+            int[] finalRemap = new int[signal.size()];
+            for (int m = 0; m < merged.size(); m++) {
+                DGTZ d = merged.get(m);
+                if (d instanceof WF) {
+                    Integer orig = sigOrigIdx.get((WF) d);
+                    if (orig != null) finalRemap[orig] = m + 1;
+                }
+            }
+            remapAhdcMcTrueHitn(finalRemap);
         }
         if (hcAlpha > 0.0 && this.ahdcPileupExtraProb > 0.0) {
             double pPileup = Math.min(0.5, hcAlpha * this.ahdcPileupExtraProb);

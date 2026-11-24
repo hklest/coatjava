@@ -91,9 +91,11 @@ public class EventMerger {
     private double ahdcTotRollPower = 2.5;
     private double ahdcScJitterBaseNs = 0.0;
     private double ahdcScJitterLayerSlopeNs = 0.0;
+    private double ahdcScDelayBaseNs = 0.0;
     private double ahdcHcZsThr = 0.0;
     private double ahdcHcZsSig = 12.0;
     private double ahdcPileupExtraProb = 0.0;
+    private double ahdcBgOverlapDropProb = 0.0;
     private boolean mixBgFiles = false;
     private Random rng = new Random(20261118L);
     private int bgFileIndex = 0;
@@ -411,9 +413,11 @@ public class EventMerger {
     public void setAhdcTotRollPower(double power) { this.ahdcTotRollPower = power; }
     public void setAhdcScJitterBaseNs(double baseNs) { this.ahdcScJitterBaseNs = baseNs; }
     public void setAhdcScJitterLayerSlopeNs(double slopeNs) { this.ahdcScJitterLayerSlopeNs = slopeNs; }
+    public void setAhdcScDelayBaseNs(double delayNs) { this.ahdcScDelayBaseNs = delayNs; }
     public void setAhdcHcZsThr(double thr) { this.ahdcHcZsThr = thr; }
     public void setAhdcHcZsSig(double sig) { this.ahdcHcZsSig = sig; }
     public void setAhdcPileupExtraProb(double prob) { this.ahdcPileupExtraProb = prob; }
+    public void setAhdcBgOverlapDropProb(double prob) { this.ahdcBgOverlapDropProb = prob; }
     public void setMixBgFiles(boolean mix) { this.mixBgFiles = mix; }
     public void setSeed(long seed) { this.rng = new Random(seed); }
 
@@ -626,9 +630,11 @@ public class EventMerger {
         merger.setAhdcTotRollPower(ahdcTotRollPower);
         merger.setAhdcScJitterBaseNs(ahdcScJitterBaseNs);
         merger.setAhdcScJitterLayerSlopeNs(ahdcScJitterLayerSlopeNs);
+        merger.setAhdcScDelayBaseNs(ahdcScDelayBaseNs);
         merger.setAhdcHcZsThr(ahdcHcZsThr);
         merger.setAhdcHcZsSig(ahdcHcZsSig);
         merger.setAhdcPileupExtraProb(ahdcPileupExtraProb);
+        merger.setAhdcBgOverlapDropProb(ahdcBgOverlapDropProb);
         merger.setRandom(rng);
         for(Map.Entry<DetectorType,Double> shift : timeShifts.entrySet())
             merger.setTimeShift(shift.getKey(), shift.getValue());
@@ -749,9 +755,11 @@ public class EventMerger {
         parser.addOption("-ahdcTotRollPower","2.5", "AHDC ToT compression amplitude roll-off power");
         parser.addOption("-ahdcScJitterBaseNs",       "0", "AHDC space-charge sub-sample jitter base sigma in ns");
         parser.addOption("-ahdcScJitterLayerSlopeNs", "0", "AHDC space-charge sub-sample jitter layer slope sigma in ns");
+        parser.addOption("-ahdcScDelayBaseNs",        "0", "AHDC space-charge positive drift delay in ns at hcAlpha=1");
         parser.addOption("-ahdcHcZsThr",     "0",   "AHDC HC zero-suppression excess threshold in ADC at hcAlpha=1 (0 disables)");
         parser.addOption("-ahdcHcZsSig",     "12.0","AHDC HC zero-suppression threshold noise sigma in ADC");
         parser.addOption("-ahdcPileupExtraProb", "0", "extra probability per waveform of injecting a wfType==3 second pileup peak at hcAlpha=1");
+        parser.addOption("-ahdcBgOverlapDropProb", "0", "AHDC same-wire early-BG channel capture drop probability at hcAlpha=1");
         parser.addOption("-bgMix",           "0",   "mix background files round-robin per event slot (0-false, 1-true)");
         parser.addOption("-seed",            "20261118", "random seed for AHDC thinning");
         parser.addOption("-ahdcShift", "0", "time shift of background AHDC::wf rows in ns");
@@ -791,9 +799,11 @@ public class EventMerger {
             double  totRollPow  = parser.getOption("-ahdcTotRollPower").doubleValue();
             double  scJitBase   = parser.getOption("-ahdcScJitterBaseNs").doubleValue();
             double  scJitSlope  = parser.getOption("-ahdcScJitterLayerSlopeNs").doubleValue();
+            double  scDelayBase = parser.getOption("-ahdcScDelayBaseNs").doubleValue();
             double  hcZsThr     = parser.getOption("-ahdcHcZsThr").doubleValue();
             double  hcZsSig     = parser.getOption("-ahdcHcZsSig").doubleValue();
             double  puProb      = parser.getOption("-ahdcPileupExtraProb").doubleValue();
+            double  ovDropProb  = parser.getOption("-ahdcBgOverlapDropProb").doubleValue();
             boolean bgMix       = (parser.getOption("-bgMix").intValue()==1);
             long    seed        = parser.getOption("-seed").longValue();
             boolean reuseBG     = (parser.getOption("-r").intValue()==1);
@@ -837,9 +847,11 @@ public class EventMerger {
             merger.setAhdcTotRollPower(totRollPow);
             merger.setAhdcScJitterBaseNs(scJitBase);
             merger.setAhdcScJitterLayerSlopeNs(scJitSlope);
+            merger.setAhdcScDelayBaseNs(scDelayBase);
             merger.setAhdcHcZsThr(hcZsThr);
             merger.setAhdcHcZsSig(hcZsSig);
             merger.setAhdcPileupExtraProb(puProb);
+            merger.setAhdcBgOverlapDropProb(ovDropProb);
             merger.setMixBgFiles(bgMix);
             merger.setSeed(seed);
             if(!merger.setBgFiles(bgFiles, bgScale, reuseBG))

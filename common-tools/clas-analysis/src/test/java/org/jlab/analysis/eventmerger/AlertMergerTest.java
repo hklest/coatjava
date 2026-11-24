@@ -1081,4 +1081,161 @@ public class AlertMergerTest {
             Files.walk(tmp).sorted((a, b) -> b.compareTo(a)).forEach(p -> p.toFile().delete());
         }
     }
+
+    /** Wave B: hcAlpha == 0 leaves signal waveforms and MC::True untouched even with ahdcScDelayBaseNs > 0 and ahdcBgOverlapDropProb > 0 */
+    @Test
+    public void hcDelayAndOverlapDropInertAt75nA() {
+        int[][] chans = {{1, 21, 1, 0}, {1, 31, 2, 0}};
+        int[][] samples = {
+            dreamPulse(261, 400.0, 6.0, 4.0, 26),
+            dreamPulse(261, 350.0, 6.0, 4.0, 26)
+        };
+        DataEvent mc = newEvent();
+        appendWF(mc, chans, new long[]{0L, 0L}, new int[]{10, 10}, samples);
+
+        DataBank mct = mc.createBank("MC::True", 2);
+        for (int r = 0; r < 2; r++) {
+            mct.setByte("detector", r, (byte) 25);
+            mct.setInt("hitn", r, r + 1);
+            mct.setInt("pid", r, 2212);
+        }
+        mc.appendBank(mct);
+
+        DataEvent bg = newEvent();
+        appendWF(bg, new int[][]{{1, 21, 1, 0}}, new long[]{0L}, new int[]{10}, new int[][]{flat(261)});
+
+        EventMerger m = merger(false, true, "AHDC");
+        m.setAhdcOccRef(0.125);
+        m.setAhdcOcc300(0.242);
+        m.setAhdcOccOverride(0.107);
+        m.setAhdcPedQuiet(261.0);
+        m.setAhdcScDelayBaseNs(24.0);
+        m.setAhdcBgOverlapDropProb(1.0);
+        m.mergeEvents(mc, Collections.singletonList(bg));
+
+        DataBank outWf = mc.getBank("AHDC::wf");
+        assertEquals(2, outWf.rows());
+        for (int r = 0; r < 2; r++) {
+            assertEquals(chans[r][1], outWf.getByte("layer", r));
+            assertEquals(chans[r][2], outWf.getShort("component", r));
+            for (int i = 0; i < NS; i++) {
+                assertEquals("row " + r + " s" + (i + 1), samples[r][i], outWf.getShort("s" + (i + 1), r));
+            }
+        }
+        DataBank outMct = mc.getBank("MC::True");
+        assertEquals(1, outMct.getInt("hitn", 0));
+        assertEquals(2, outMct.getInt("hitn", 1));
+        assertEquals(0, m.getWFMergeLog().bgRows);
+        assertEquals(1, m.getWFMergeLog().summedRows);
+    }
+
+    /** Wave B: ahdcScDelayBaseNs at hcAlpha == 1.0 shifts ModeAHDC leadingEdgeTime by ~delayNs while preserving s[0..3] */
+    @Test
+    public void scDelayBaseNsShiftsLeadingEdgeTimeAndPreservesBaseline() {
+        int[] pulse = dreamPulse(261, 400.0, 6.0, 4.0, 26);
+        short[] refShort = new short[NS];
+        for (int i = 0; i < NS; i++) refShort[i] = (short) pulse[i];
+        ModeAHDC mode = new ModeAHDC();
+        float tLead0 = mode.extract(null, 0, 0L, 10L, refShort).get(0).leadingEdgeTime;
+
+        double delayNs = 18.0;
+        DataEvent mc = newEvent();
+        appendWF(mc, new int[][]{{1, 21, 5, 0}}, new long[]{0L}, new int[]{10}, new int[][]{pulse});
+
+        EventMerger m = merger(false, true, "AHDC");
+        m.setAhdcOccRef(0.125);
+        m.setAhdcOcc300(0.242);
+        m.setAhdcOccOverride(0.242);
+        m.setAhdcScDelayBaseNs(delayNs);
+        m.mergeEvents(mc, Collections.singletonList(newEvent()));
+
+        DataBank outWf = mc.getBank("AHDC::wf");
+        assertEquals(1, outWf.rows());
+        short[] outShort = new short[NS];
+        for (int i = 0; i < NS; i++) outShort[i] = outWf.getShort("s" + (i + 1), 0);
+        for (int i = 0; i < 4; i++) {
+            assertTrue("s[" + i + "] quiet baseline drifted: " + outShort[i], Math.abs(outShort[i] - 261) <= 1);
+        }
+        float tLeadOut = mode.extract(null, 0, 0L, 10L, outShort).get(0).leadingEdgeTime;
+        double deltaT = tLeadOut - tLead0;
+        assertTrue("expected leadingEdgeTime shift ~" + delayNs + " ns, got " + deltaT,
+                   Math.abs(deltaT - delayNs) <= 3.0);
+    }
+
+    /** Wave B: ahdcBgOverlapDropProb captures signal WFs, applies BG transforms + 2nd-slice addBackgroundTail, and remaps MC::True once */
+    @Test
+    public void overlapDropCapturesSignalAppliesBgTailAndRemapsMcTrueOnce() {
+        DataEvent mc = newEvent();
+        int[][] chans = {{1, 21, 1, 0}, {1, 21, 2, 0}, {1, 21, 3, 0}, {1, 31, 4, 0}};
+        int[][] samples = {
+            dreamPulse(261, 40.0, 6.0, 4.0, 26),
+            dreamPulse(261, 400.0, 6.0, 4.0, 26),
+            dreamPulse(261, 400.0, 6.0, 4.0, 26),
+            dreamPulse(261, 400.0, 6.0, 4.0, 26)
+        };
+        appendWF(mc, chans, new long[]{0L, 0L, 0L, 0L}, new int[]{10, 10, 10, 10}, samples);
+
+        DataBank mct = mc.createBank("MC::True", 6);
+        for (int r = 0; r < 4; r++) {
+            mct.setByte("detector", r, (byte) 25);
+            mct.setInt("hitn", r, r + 1);
+            mct.setInt("pid", r, 2212);
+        }
+        for (int r = 0; r < 2; r++) {
+            mct.setByte("detector", 4 + r, (byte) 24);
+            mct.setInt("hitn", 4 + r, r + 1);
+            mct.setInt("pid", 4 + r, 2212);
+        }
+        mc.appendBank(mct);
+
+        int[] b1S = flat(267);
+        b1S[8] = 367; // +100 excess -> scaled by 1.5 -> 417 -> +10 pedShift -> 427
+        DataEvent bg1 = newEvent();
+        appendWF(bg1, new int[][]{{1, 21, 3, 0}}, new long[]{0L}, new int[]{0}, new int[][]{b1S});
+
+        int[] b2S = flat(267);
+        b2S[8] = 317; // +50 excess -> scaled by 1.5 -> +75 via addBackgroundTail -> 502
+        DataEvent bg2 = newEvent();
+        appendWF(bg2, new int[][]{{1, 21, 3, 0}}, new long[]{0L}, new int[]{0}, new int[][]{b2S});
+
+        EventMerger m = merger(false, true, "AHDC");
+        m.setXAHDC(2);
+        // Effective drop probability is capped at 0.8; seed 42 makes the single overlap draw fire.
+        m.setSeed(42L);
+        m.setAhdcOccRef(0.125);
+        m.setAhdcOcc300(0.242);
+        m.setAhdcOccOverride(0.242);
+        m.setAhdcHcZsThr(80.0);
+        m.setAhdcHcZsSig(0.0);
+        m.setAhdcBgOverlapDropProb(1.0);
+        m.setAhdcPedQuiet(267.0);
+        m.setAhdcTailScale(1.5);
+        m.setAhdcPedShift(10.0);
+        m.setTimeShift(DetectorType.AHDC, -48.0);
+        m.mergeEvents(mc, Arrays.asList(bg1, bg2));
+
+        DataBank outWf = mc.getBank("AHDC::wf");
+        assertEquals(3, outWf.rows());
+        // Row 0: signal (1,21,2,0); Row 1: signal (1,31,4,0); Row 2: captured BG (1,21,3,0)
+        assertEquals(21, outWf.getByte("layer", 0));
+        assertEquals(2,  outWf.getShort("component", 0));
+        assertEquals(31, outWf.getByte("layer", 1));
+        assertEquals(4,  outWf.getShort("component", 1));
+        assertEquals(21, outWf.getByte("layer", 2));
+        assertEquals(3,  outWf.getShort("component", 2));
+        assertEquals(-1, outWf.getInt("time", 2));
+        assertEquals(277, outWf.getShort("s5", 2));
+        assertEquals(502, outWf.getShort("s9", 2));
+
+        DataBank outMct = mc.getBank("MC::True");
+        assertEquals(0, outMct.getInt("hitn", 0)); // HC-ZS dropped
+        assertEquals(1, outMct.getInt("hitn", 1)); // surviving row 0
+        assertEquals(0, outMct.getInt("hitn", 2)); // overlap-captured drop
+        assertEquals(2, outMct.getInt("hitn", 3)); // surviving row 1
+        assertEquals(1, outMct.getInt("hitn", 4)); // ATOF untouched
+        assertEquals(2, outMct.getInt("hitn", 5)); // ATOF untouched
+
+        assertEquals(1, m.getWFMergeLog().bgRows);
+        assertEquals(1, m.getWFMergeLog().summedRows);
+    }
 }
