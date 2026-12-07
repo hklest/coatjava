@@ -57,7 +57,7 @@ public class AHDCEngine extends ReconstructionEngine {
     public boolean init() {
 
         AlertTier1.configure(this.getEngineConfigString(AlertTier1.YAML_KEY));
-        ahdcExtractor = new ModeAHDC(); // reads its switches here, after the master key is set
+        ahdcExtractor = new ModeAHDC(); // reads the master key at its first extraction
         Map<String, Integer> tableMap = new HashMap<>();
         tableMap.put("/calibration/alert/ahdc/time_offsets", 3);
         tableMap.put("/calibration/alert/ahdc/time_to_distance_wire", 3);

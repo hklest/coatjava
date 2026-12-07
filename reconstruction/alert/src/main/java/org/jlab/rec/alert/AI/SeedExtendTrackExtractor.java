@@ -45,8 +45,8 @@ final class SeedExtendTrackExtractor {
 
         boolean timeGateActive = (nodeToSource != null && tGate > 0.0 && Double.isFinite(tGate) && tGate < 1e8);
         boolean timeSpanActive = (nodeToSource != null && spanMax > 0.0 && Double.isFinite(spanMax) && spanMax < 1e8);
-        boolean allowAtofBridge = (nodeToSource == null) || GNNConstants.ALLOW_ATOF_BRIDGE;
-        boolean compGuard = (nodeToSource != null) && GNNConstants.COMP_LAYER_GUARD;
+        boolean allowAtofBridge = (nodeToSource == null); // with hit times, ATOF nodes may not bridge AHDC components
+        boolean compGuard = (nodeToSource != null); // with hit times, components may not merge across non-adjacent hits of one layer
 
         int[] parent = new int[nNodes];
         int[] compSize = new int[nNodes];

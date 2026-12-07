@@ -202,7 +202,7 @@ public class ATOFStageCDTest {
         hits.setInt("component", 2, 5);
         hits.setFloat("time", 2, 1.80f);
         java.util.List<int[]> pred = Arrays.asList(new int[]{2, 0, 4}, new int[]{2, 0, 5});
-        assertEquals(1, ALERTEngine.selectC3WedgeRow(hits, pred, 1.40, 2.0, null));
-        assertEquals(-1, ALERTEngine.selectC3WedgeRow(hits, pred, 8.00, 2.0, null));
+        assertEquals(1, ALERTEngine.selectC3WedgeRow(hits, pred, 1.40, 2.0));
+        assertEquals(-1, ALERTEngine.selectC3WedgeRow(hits, pred, 8.00, 2.0));
     }
 }

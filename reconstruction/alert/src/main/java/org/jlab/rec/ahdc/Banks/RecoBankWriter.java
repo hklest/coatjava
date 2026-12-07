@@ -89,7 +89,7 @@ public class RecoBankWriter {
 		return bank;
 	}
 
-	/// Number of non-null entries: one bank row per written track, no unwritten rows.
+	/// Number of non-null entries (Tier-1 key): one bank row per written track, no unwritten rows.
 	static int nNonNull(ArrayList<Track> tracks) {
 		int n = 0;
 		for (Track t : tracks) if (t != null) n++;
@@ -98,7 +98,7 @@ public class RecoBankWriter {
 
 	public DataBank fillAHDCTrackBank(DataEvent event, ArrayList<Track> tracks) {
 
-		DataBank bank = event.createBank("AHDC::track", nNonNull(tracks));
+		DataBank bank = event.createBank("AHDC::track", AlertTier1.on() ? nNonNull(tracks) : tracks.size());
 
 		int row = 0;
 
@@ -135,7 +135,7 @@ public class RecoBankWriter {
 	/// Here the relavant informations of the tracks are filled in the Kalman Filter
 	public DataBank fillAHDCKFTrackBank(DataEvent event, ArrayList<Track> tracks) {
 
-		DataBank bank = event.createBank("AHDC::kftrack", nNonNull(tracks));
+		DataBank bank = event.createBank("AHDC::kftrack", AlertTier1.on() ? nNonNull(tracks) : tracks.size());
 
 		int row = 0;
 

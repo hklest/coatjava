@@ -65,9 +65,7 @@ public final class GNNPrediction {
                 if (a != null) trackAtof.add(a);
             }
             if (trackHits.isEmpty()) continue;
-
-            int[] drops = new int[1];
-            ArrayList<AHDCCluster> clusters = buildSuperlayerClusters(trackHits, drops);
+            ArrayList<AHDCCluster> clusters = buildSuperlayerClusters(trackHits);
             if (clusters.size() < 3) continue;   // matches the downstream >=3 filter
 
             TrackCandidate candidate = new TrackCandidate(clusters);
@@ -87,7 +85,7 @@ public final class GNNPrediction {
      *  {@code Track.generateHitList()} and {@code DocaClusterRefiner}'s stereo
      *  pairing working for GNN-discovered tracks just like they do for MLP tracks.
      */
-    static ArrayList<AHDCCluster> buildSuperlayerClusters(List<Hit> hits, int[] drops) {
+    static ArrayList<AHDCCluster> buildSuperlayerClusters(List<Hit> hits) {
         // Feed the track's hits through the same preclustering the MLP path uses.
         // findPreclusters mutates its input (it calls setUse(true) on consumed
         // hits), so pass a copy and ensure each hit starts unmarked.
@@ -159,9 +157,6 @@ public final class GNNPrediction {
             for (int l = 0; l < 2; l++) {
                 List<PreCluster> slotList = slots[s][l];
                 if (slotList == null || slotList.isEmpty()) continue;
-                if (slotList.size() > 1 && drops != null && drops.length > 0) {
-                    drops[0] += slotList.size() - 1;
-                }
                 PreCluster best = slotList.get(0);
                 for (int i = 1; i < slotList.size(); i++) {
                     PreCluster cand = slotList.get(i);

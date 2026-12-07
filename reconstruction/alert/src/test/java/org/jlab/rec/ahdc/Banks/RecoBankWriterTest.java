@@ -3,17 +3,34 @@ package org.jlab.rec.ahdc.Banks;
 import java.io.File;
 import java.util.ArrayList;
 import org.jlab.analysis.physics.TestEvent;
+import org.jlab.detector.base.AlertTier1;
 import org.jlab.detector.base.DetectorType;
 import org.jlab.io.base.DataBank;
 import org.jlab.io.base.DataEvent;
 import org.jlab.io.hipo.HipoDataEvent;
 import org.jlab.rec.alert.Track.Track;
 import org.jlab.rec.alert.Track.TrackCandidate;
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
-/** A track list holding a null entry gives one bank row per non-null track and no unwritten rows. */
+/** With the Tier-1 key, a track list holding a null entry gives one bank row per non-null track and no unwritten rows. */
 public class RecoBankWriterTest {
+
+    private String previousTier1;
+
+    @Before
+    public void tier1On() {
+        previousTier1 = System.getProperty(AlertTier1.PROPERTY);
+        System.setProperty(AlertTier1.PROPERTY, "true");
+    }
+
+    @After
+    public void restoreTier1() {
+        if (previousTier1 == null) System.clearProperty(AlertTier1.PROPERTY);
+        else System.setProperty(AlertTier1.PROPERTY, previousTier1);
+    }
 
     private static DataEvent emptyEvent() {
         if (System.getProperty("CLAS12DIR") == null) {

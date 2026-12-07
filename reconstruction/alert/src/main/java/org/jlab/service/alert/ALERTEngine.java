@@ -785,7 +785,7 @@ public class ALERTEngine extends ReconstructionEngine {
                 double mp = 938.272;
                 double ib = 0.5 * (Math.sqrt(1 + mp * mp / (p0 * p0)) + Math.sqrt(1 + mp * mp / (p2 * p2)));
                 double tpred = t0 + s2.sTot / 299.792458 * ib;
-                int bestRow = selectC3WedgeRow(bank_ATOFHits, wedges, tpred, WEDGE_TIME_WINDOW, null);
+                int bestRow = selectC3WedgeRow(bank_ATOFHits, wedges, tpred, WEDGE_TIME_WINDOW);
                 if (bestRow >= 0) {
                     double x = bank_ATOFHits.getFloat("x", bestRow);
                     double y = bank_ATOFHits.getFloat("y", bestRow);
@@ -946,18 +946,17 @@ public class ALERTEngine extends ReconstructionEngine {
     }
 
     /**
-     * Row of ATOF::hits among the predicted wedges {sector, layer, component} whose time (plus the optional per-channel shift
-     * {@code dtMap}, keyed (sector * 100 + layer) * 100 + component) is closest to {@code tpred} within {@code twinT} [ns], or -1.
+     * Row of ATOF::hits among the predicted wedges {sector, layer, component} whose time is closest to
+     * {@code tpred} within {@code twinT} [ns], or -1.
      */
-    public static int selectC3WedgeRow(DataBank bankAtofHits, java.util.List<int[]> wedges, double tpred, double twinT, Map<Integer, Double> dtMap) {
+    public static int selectC3WedgeRow(DataBank bankAtofHits, java.util.List<int[]> wedges, double tpred, double twinT) {
         if (bankAtofHits == null || wedges == null || !Double.isFinite(tpred) || !(twinT > 0)) return -1;
         int bestRow = -1;
         double bestDt = twinT;
         for (int[] id : wedges) {
-            double dtOff = dtMap != null ? dtMap.getOrDefault((id[0] * 100 + id[1]) * 100 + id[2], 0.0) : 0.0;
             for (int row = 0; row < bankAtofHits.rows(); row++) {
                 if (bankAtofHits.getInt("sector", row) == id[0] && bankAtofHits.getInt("layer", row) == id[1] && bankAtofHits.getInt("component", row) == id[2]) {
-                    double t = bankAtofHits.getFloat("time", row) + dtOff;
+                    double t = bankAtofHits.getFloat("time", row);
                     if (Double.isFinite(t) && Math.abs(t - tpred) < bestDt) {
                         bestDt = Math.abs(t - tpred);
                         bestRow = row;

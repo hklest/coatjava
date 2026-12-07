@@ -23,8 +23,6 @@ public class HitReader {
     private static final boolean TIER1 = AlertTier1.on();
     /** Hits with a pile-up waveform type (3) pass the raw-hit cuts. */
     private static final boolean ALLOW_PILEUP = TIER1;
-    /** Pedestal limit of hits recovered from the waveform tail; NaN = no tail recovery. */
-    private static final double TAILPED_MAX = TIER1 ? 375 : Double.NaN;
     /** Extra t0 subtracted from the leading-edge time, ns. */
     private static final double T0_SHIFT = TIER1 ? 18.5 : 0.0;
     /** Raw-hit cut overrides of the calibration table; NaN = use the table value. */
@@ -32,20 +30,6 @@ public class HitReader {
     private static final double PED_MAX_OVR = TIER1 ? 375 : Double.NaN;
     private static final double TMIN = TIER1 ? -60 : Double.NaN;
     private static final double TMAX = TIER1 ? 240 : Double.NaN;
-
-    static boolean isTailRecoveredHit(int wfType, DataBank wfBank, int windex) {
-        if (wfType == 3) return true;
-        if (wfBank != null && windex >= 0 && windex < wfBank.rows() && wfBank.columns() >= 9) {
-            // s1 is column 5, s4 is column 8 in AHDC::wf
-            return wfBank.getShort(5, windex) > wfBank.getShort(8, windex) + 10;
-        }
-        return false;
-    }
-
-    static double effectivePedMax(double pedMax, double tailPedMax, int wfType, DataBank wfBank, int windex) {
-        if (Double.isNaN(tailPedMax)) return pedMax;
-        return isTailRecoveredHit(wfType, wfBank, windex) ? Math.max(pedMax, tailPedMax) : pedMax;
-    }
 
     private ArrayList<Hit>     _AHDCHits;
     private ArrayList<TrueHit> _TrueAHDCHits;
@@ -162,8 +146,6 @@ public class HitReader {
 
 		RawDataBank bankDGTZ = new RawDataBank("AHDC::adc");
 		bankDGTZ.read(event);
-		DataBank wfBank = (!Double.isNaN(TAILPED_MAX) && event.hasBank("AHDC::wf")) ? event.getBank("AHDC::wf") : null;
-		boolean hasWindex = wfBank != null && java.util.Arrays.asList(event.getBank("AHDC::adc").getColumnList()).contains("windex");
 
 		for (int i = 0; i < bankDGTZ.rows(); i++) {
 
@@ -180,7 +162,6 @@ public class HitReader {
 			double timeOverThreshold = bankDGTZ.getFloat("timeOverThreshold", i);
 			double adcOffset         = bankDGTZ.getFloat("ped", i);
 			int    wfType            = bankDGTZ.getShort("wfType", i);
-			int    windex            = hasWindex ? bankDGTZ.getShort("windex", i) : -1;
 
 			// Time calibration
 			double t0   = timeOffsetsTable.getDoubleValue("t0", sector, number, wire);
@@ -202,7 +183,6 @@ public class HitReader {
 				double adc_max = rawHitCutsTable.getDoubleValueByHash("adc_max", hash);
 				double ped_min = rawHitCutsTable.getDoubleValueByHash("ped_min", hash);
 				double ped_max = Double.isNaN(PED_MAX_OVR) ? rawHitCutsTable.getDoubleValueByHash("ped_max", hash) : PED_MAX_OVR;
-				double effPedMax = effectivePedMax(ped_max, TAILPED_MAX, wfType, wfBank, windex);
 
 				boolean passCuts = false;
 				if (wfType == 0 || (ALLOW_PILEUP && wfType == 3)) {
@@ -210,12 +190,12 @@ public class HitReader {
 						(adcRaw >= adc_min) && (adcRaw <= adc_max) &&
 						(time   >= t_min)   && (time   <= t_max) &&
 						(timeOverThreshold >= tot_min) && (timeOverThreshold <= tot_max) &&
-						(adcOffset >= ped_min) && (adcOffset <= effPedMax);
+						(adcOffset >= ped_min) && (adcOffset <= ped_max);
 				} else if (wfType == 1 || wfType == 2) {
 					passCuts =
 						(adcRaw >= adc_min) && (adcRaw <= adc_max) &&
 						(time   >= t_min)   && (time   <= t_max) &&
-						(adcOffset >= ped_min) && (adcOffset <= effPedMax);
+						(adcOffset >= ped_min) && (adcOffset <= ped_max);
 				}
 
 				if (!passCuts) continue;
