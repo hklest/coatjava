@@ -101,8 +101,6 @@ public class StageBFinderTest {
         assertEquals(2.0, GNNConstants.GAP_NORM, 1e-12);
         assertEquals(260.0, GNNConstants.TIME_GATE, 1e-12);
         assertEquals(280.0, GNNConstants.TIME_SPAN, 1e-12);
-        assertFalse(GNNConstants.ALLOW_ATOF_BRIDGE);
-        assertTrue(GNNConstants.COMP_LAYER_GUARD);
 
         Field fallbackField = GNNTrackFinder.class.getDeclaredField("FALLBACK");
         fallbackField.setAccessible(true);
@@ -239,10 +237,8 @@ public class StageBFinderTest {
             new TestHit(2, 1, 1, 20, 47, 32.0, 1.00, 100.0, 20.0),
             new TestHit(3, 1, 1, 21, 47, 32.0, 1.05, 100.0, 20.0)
         );
-        int[] drops = new int[1];
-        ArrayList<AHDCCluster> clusters = GNNPrediction.buildSuperlayerClusters(hits, drops);
+        ArrayList<AHDCCluster> clusters = GNNPrediction.buildSuperlayerClusters(hits);
 
-        assertEquals(1, drops[0]);
         assertEquals(1, clusters.size());
         ArrayList<PreCluster> pcs = clusters.get(0).get_PreClusters_list();
         assertEquals(1, pcs.size());
@@ -264,10 +260,8 @@ public class StageBFinderTest {
             new TestHit(3, 3, 1, 5,  47, 52.0, -1.50, 500.0, 20.0),
             new TestHit(4, 3, 1, 22, 47, 52.0, 1.02, 100.0, 20.0)
         );
-        int[] drops = new int[1];
-        ArrayList<AHDCCluster> clusters = GNNPrediction.buildSuperlayerClusters(hits, drops);
+        ArrayList<AHDCCluster> clusters = GNNPrediction.buildSuperlayerClusters(hits);
 
-        assertEquals(1, drops[0]);
         assertEquals(3, clusters.size());
         PreCluster sl3Kept = clusters.get(2).get_PreClusters_list().get(0);
         assertEquals(1, sl3Kept.getClusterSize());

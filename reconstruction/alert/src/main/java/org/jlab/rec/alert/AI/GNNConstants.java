@@ -45,10 +45,7 @@ final class GNNConstants {
     static final double TRACK_SCORE_THRESHOLD = 0.1;
     static final int    MIN_TRACK_NODES       = 3;
 
-    // Tier-1 extraction: pairwise time gate and total track time span (ns), ATOF nodes may not bridge
-    // AHDC components, and components may not merge across non-adjacent hits of one layer
+    // Tier-1 extraction: pairwise time gate and total track time span (ns)
     static final double  TIME_GATE         = 260.0;
     static final double  TIME_SPAN         = 280.0;
-    static final boolean ALLOW_ATOF_BRIDGE = false;
-    static final boolean COMP_LAYER_GUARD  = true;
 }

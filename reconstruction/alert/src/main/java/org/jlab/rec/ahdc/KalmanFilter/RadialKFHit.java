@@ -35,7 +35,7 @@ public class RadialKFHit implements KFHit {
 
 	/**
 	 * Measure (r, phi) about (cx, cy) instead of the AHDC axis. Used for the beamline hit when the
-	 * beam is offset from the AHDC axis (ahdc.kf.beamx/beamy): with the centre on the beam point,
+	 * beam is offset from the AHDC axis (run beam position from CCDB): with the centre on the beam point,
 	 * r = 0 constrains the track to pass through that point.
 	 */
 	public void setCenter(double cx, double cy) {
