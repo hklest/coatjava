@@ -14,6 +14,7 @@ import org.jlab.geom.base.Detector;
 import org.jlab.geom.detector.alert.ATOF.AlertTOFFactory;
 import org.jlab.io.hipo.HipoDataSource;
 import org.jlab.rec.atof.banks.RecoBankWriter;
+import org.jlab.detector.base.AlertTier1;
 import org.jlab.rec.atof.cluster.ATOFCluster;
 import org.jlab.rec.atof.cluster.ClusterFinder;
 import org.jlab.rec.atof.hit.ATOFHit;
@@ -67,17 +68,23 @@ public class ATOFEngine extends ReconstructionEngine {
         if (!event.hasBank("RUN::config")) {
             return true;
         }
+        if (AlertTier1.on()) event.removeBanks("ATOF::hits", "ATOF::clusters");
         Float startTime = null;
         if(useStartTime)
         {
             //This assumes the FD reconstruction produced an event with good startTime
             //All start time handling could be moved as an EB-type step later
-            if (!event.hasBank("REC::Event")) {
+            if (!event.hasBank("REC::Event") || (AlertTier1.on() && event.getBank("REC::Event").rows() <= 0)) {
                 LOGGER.finer("REC::Event bank could not be read in ATOF engine while requesting starttime");
                 return true;
             }
+            float st = event.getBank("REC::Event").getFloat("startTime", 0);
+            if (AlertTier1.on() && (!Float.isFinite(st) || st <= 0f)) {
+                LOGGER.finer("REC::Event startTime invalid/sentinel in ATOF engine while requesting starttime");
+                return true;
+            }
             //Deal with FT TODO : if(event.getBank("REC::Event").getFloat("startTime", 0)==-1000)
-            else startTime = event.getBank("REC::Event").getFloat("startTime", 0);
+            startTime = st;
         }
 
         DataBank bank = event.getBank("RUN::config");
@@ -127,6 +134,7 @@ public class ATOFEngine extends ReconstructionEngine {
 
     @Override
     public boolean init() {
+        AlertTier1.configure(this.getEngineConfigString(AlertTier1.YAML_KEY));
         rbc = new RecoBankWriter();
 
         Map<String, Integer> tableMap = new HashMap<>();

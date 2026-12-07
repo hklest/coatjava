@@ -2,6 +2,7 @@ package org.jlab.rec.atof.hit;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import org.jlab.detector.base.AlertTier1;
 import org.jlab.geom.base.Detector;
 import org.jlab.io.base.DataBank;
 import org.jlab.io.base.DataEvent;
@@ -75,6 +76,9 @@ public class HitFinder {
         //For each event a list of bar hits and a list of wedge hits are filled
         this.barHits.clear();
         this.wedgeHits.clear();
+        if (AlertTier1.on() && !event.hasBank("ATOF::tdc")) {
+            return;
+        }
         //They are read from the ATOF TDC bank
         DataBank bank = event.getBank("ATOF::tdc");
         //Check that the event start time is defined are done in the engine
@@ -98,8 +102,8 @@ public class HitFinder {
 
             //Building a Hit
             ATOFHit hit = new ATOFHit(sector, layer, component, order, tdc, tot, startTime, atof, atofTimeOffsetsTable, Run);
-            if (hit.getEnergy() < 0.01) {
-                continue; //energy threshold
+            if (hit.getEnergy() < 0.01 || (AlertTier1.on() && (!Double.isFinite(hit.getEnergy()) || !Double.isFinite(hit.getTime())))) {
+                continue; //energy threshold or non-finite hit
             }
 
             //Sorting the hits into wedge, upstream and downstream bar hits
@@ -133,8 +137,10 @@ public class HitFinder {
                 if (this_hit_up.matchBar(this_hit_down)) {
                     //Bar hits are matched to ahdc tracks and listed
                     BarHit this_bar_hit = new BarHit(this_hit_down, this_hit_up, atofEffectiveVelocityTable);
-                    //Only add bar hits for which the time sum is in time
-                    if(!this_bar_hit.isInTime()) continue;
+                    //Only add bar hits for which the time sum is in time and kinematics are finite
+                    if (!this_bar_hit.isInTime() || (AlertTier1.on() && (!Double.isFinite(this_bar_hit.getTime()) || !Double.isFinite(this_bar_hit.getZ())))) {
+                        continue;
+                    }
                     this.barHits.add(this_bar_hit);
                     countMatches++;
                 }
