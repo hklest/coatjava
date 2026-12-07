@@ -10,7 +10,7 @@ public class GFitRecoveryPoolTest {
 
 	@Test
 	public void poolFromRawRows() {
-		GFitConfig cfg = GFitConfig.pythonDefault();
+		GFitConfig cfg = GFitConfig.stockDefault();
 		double lo = cfg.recTLo(), hi = cfg.recTHi();
 		GFitEvent ev = new GFitEvent();
 		ev.startTime = 10.0;

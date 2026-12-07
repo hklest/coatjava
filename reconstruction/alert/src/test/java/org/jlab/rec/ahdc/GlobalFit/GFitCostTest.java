@@ -15,20 +15,20 @@ public class GFitCostTest {
 
 	private static double dboxC(double d, double doca, double sig, double h, GFitConfig cfg) {
 		double[] o = new double[3];
-		HitTerm.dbox(d, doca, sig, h, false, cfg, o);
+		HitTerm.dbox(d, doca, sig, h, cfg, o);
 		return o[0];
 	}
 
 	@Test
 	public void dboxDerivativesAndShape() {
-		GFitConfig cfg = GFitConfig.pythonDefault();
+		GFitConfig cfg = GFitConfig.stockDefault();
 		double h = 2.5, sig = 0.2, step = 1e-5;
 		double[] o = new double[3], a = new double[3], b = new double[3];
 		for (double[] dc : new double[][] {{1.15, 1.2}, {-0.6, 0.5}, {2.3, 2.3}, {-2.45, 2.4}, {0.05, 0.1}}) {
 			double d = dc[0], doca = dc[1];
-			HitTerm.dbox(d, doca, sig, h, false, cfg, o);
-			HitTerm.dbox(d + step, doca, sig, h, false, cfg, a);
-			HitTerm.dbox(d - step, doca, sig, h, false, cfg, b);
+			HitTerm.dbox(d, doca, sig, h, cfg, o);
+			HitTerm.dbox(d + step, doca, sig, h, cfg, a);
+			HitTerm.dbox(d - step, doca, sig, h, cfg, b);
 			assertEquals("dc/dd at " + d, (a[0] - b[0]) / (2 * step), o[1], 1e-5 * Math.max(1.0, Math.abs(o[1])));
 			assertEquals("d2c/dd2 at " + d, (a[1] - b[1]) / (2 * step), o[2], 1e-4 * Math.max(1.0, Math.abs(o[2])));
 		}
@@ -42,7 +42,7 @@ public class GFitCostTest {
 		double far = dboxC(0.0, 2.0, sig, h, cfg), farther = dboxC(0.0, 2.4, sig, h, cfg);
 		assertEquals(far, farther, 1e-6);
 		// a non-finite prediction has no derivative
-		HitTerm.dbox(Double.NaN, 1.0, sig, h, false, cfg, o);
+		HitTerm.dbox(Double.NaN, 1.0, sig, h, cfg, o);
 		assertEquals(0.0, o[1], 0.0);
 		assertEquals(0.0, o[2], 0.0);
 		assertTrue(Double.isFinite(o[0]));
@@ -95,7 +95,7 @@ public class GFitCostTest {
 
 	// ---- TrackCost
 
-	private static final GFitConfig CFG = GFitConfig.pythonDefault();
+	private static final GFitConfig CFG = GFitConfig.stockDefault();
 
 	private static TrackCost toyCost(CellGeometry geo) {
 		return new TrackCost(GFitToy.propagator(CFG), geo, CFG);

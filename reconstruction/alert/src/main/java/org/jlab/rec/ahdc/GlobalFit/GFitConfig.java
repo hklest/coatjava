@@ -4,7 +4,7 @@ package org.jlab.rec.ahdc.GlobalFit;
  * Immutable configuration of the global track fit: the fit settings (propagator model, dbox hit term, ATOF term on,
  * fallback off), their packing into the primitive configuration arrays {@code cf()}/{@code ci()}, the start-grid constants and
  * finite-difference steps, and the recovery windows.
- * {@link #pythonDefault()} is the stock fit configuration; {@link #forRegime} gives the high-rate and low-rate
+ * {@link #stockDefault()} is the stock fit configuration; {@link #forRegime} gives the high-rate and low-rate
  * settings with the tapered wedge time pdf, the outlier pruning and the quality gate; the {@code with*} methods return
  * modified copies. The fit is the proton hypothesis only.
  */
@@ -41,8 +41,7 @@ public final class GFitConfig {
 	private double tolCost = 1e-4, tolStep = 1e-3;
 	private double bzHelix = 5.0 * SOL;
 	private double b0Pscale = 1.0;
-	/** diagnostic overrides of atofPosition() and wallUm(); null = default. */
-	private Boolean atofPositionOverride = null;
+	/** override of wallUm(); null = default. */
 	private Double wallUmOverride = null;
 	private boolean zOn = true, d0On = true, prefit = true, atofOn = true, atofFallback = false;
 	private int nFlip = 2, maxit = 40, npass = 4, th0Mode = 0;
@@ -58,7 +57,7 @@ public final class GFitConfig {
 	private boolean recDropWorst = true;
 	/** true when ATOF bank times already have REC::Event.startTime subtracted. */
 	private boolean atofTimeHasStartSub = false;
-	// high-rate and low-rate settings (inactive in the stock configuration, pythonDefault(), for exact legacy parity)
+	// high-rate and low-rate settings (inactive in the stock configuration, stockDefault())
 	private boolean atofTaper = false, safeKfError = false, barFilterB3t = false, barVetoC4 = false, reattachAfterFit = false, irlsDpedOn = false;
 	private double tWinOverride = 0.0;
 	private double wedgeWinRows = AtofTerm.WIN_ROWS;
@@ -75,7 +74,7 @@ public final class GFitConfig {
 		c.bz = bz; c.beamX = beamX; c.beamY = beamY; c.sigZ = sigZ; c.sigD0 = sigD0; c.dz = dz;
 		c.boxEdge = boxEdge; c.boxEps = boxEps; c.dboxClip = dboxClip; c.delta = delta; c.wMin = wMin;
 		c.fMs = fMs.clone(); c.tolCost = tolCost; c.tolStep = tolStep; c.bzHelix = bzHelix; c.b0Pscale = b0Pscale;
-		c.atofPositionOverride = atofPositionOverride; c.wallUmOverride = wallUmOverride;
+		c.wallUmOverride = wallUmOverride;
 		c.zOn = zOn; c.d0On = d0On; c.prefit = prefit; c.atofOn = atofOn; c.atofFallback = atofFallback;
 		c.nFlip = nFlip; c.maxit = maxit; c.npass = npass; c.th0Mode = th0Mode; c.starts = starts;
 		c.recTLo = recTLo; c.recTHi = recTHi; c.recTotMin = recTotMin; c.recAdcMin = recAdcMin; c.recWfMax = recWfMax;
@@ -93,7 +92,7 @@ public final class GFitConfig {
 	}
 
 	/** the stock fit configuration. */
-	public static GFitConfig pythonDefault() { return new GFitConfig(); }
+	public static GFitConfig stockDefault() { return new GFitConfig(); }
 
 	/** high-rate settings: dbox clip 1.0, error scale 1.5, one recovery round, tapered wedge time pdf, IRLS pruning, ATOF reattach and the clean-hit quality gate. */
 	public static GFitConfig highRateDefault() {
@@ -154,8 +153,6 @@ public final class GFitConfig {
 
 	public GFitConfig withNFlip(int n) { GFitConfig c = copy(); c.nFlip = n; return c; }
 
-	public GFitConfig withStarts(Starts s) { GFitConfig c = copy(); c.starts = s; return c; }
-
 	/** beam position (x, y) in mm, AHDC frame: the CCDB value of the run in place of the stock default (-1.05, 0). */
 	public GFitConfig withBeam(double x, double y) { GFitConfig c = copy(); c.beamX = x; c.beamY = y; return c; }
 
@@ -182,14 +179,12 @@ public final class GFitConfig {
 	public double bzHelix() { return bzHelix; }
 	public double b0Pscale() { return b0Pscale; }
 
-	/** ATOF position cost term used; a diagnostic override can switch it off. */
-	public boolean atofPosition() { return atofPositionOverride != null ? atofPositionOverride : true; }
+	/** ATOF position cost term used (always on). */
+	public boolean atofPosition() { return true; }
 
 	/** Kapton wall of the propagation stack [um]: {@link MaterialStack#WALL_UM} unless overridden by {@link #withWallUm}. */
 	public double wallUm() { return wallUmOverride != null ? wallUmOverride : MaterialStack.WALL_UM; }
 
-	/** diagnostic override of {@link #atofPosition()}. */
-	public GFitConfig withAtofPosition(boolean on) { GFitConfig c = copy(); c.atofPositionOverride = on; return c; }
 
 	/** copy with the Kapton wall [um] of the propagation stack. */
 	public GFitConfig withWallUm(double um) { GFitConfig c = copy(); c.wallUmOverride = um; return c; }
@@ -228,10 +223,7 @@ public final class GFitConfig {
 	public int minCleanHitsNoWedge() { return minCleanHitsNoWedge; }
 	public double maxRmsPull() { return maxRmsPull; }
 	public double promptTwin() { return promptTwin; }
-	public GFitConfig withBarFilterB3t(boolean on) { GFitConfig c = copy(); c.barFilterB3t = on; return c; }
 	public GFitConfig withIrls(double pullCut, int nDrop, int minKeep, double wft2PullCut) { GFitConfig c = copy(); c.irlsPullCut = pullCut; c.irlsNDrop = nDrop; c.irlsMinKeep = minKeep; c.irlsWft2PullCut = wft2PullCut; return c; }
-	public GFitConfig withReattachAfterFit(boolean on) { GFitConfig c = copy(); c.reattachAfterFit = on; return c; }
-	public GFitConfig withQualityGate(double pullCut, double resMax, int minClean, int minCleanNoWedge, double maxRms) { GFitConfig c = copy(); c.cleanPullCut = pullCut; c.cleanResMax = resMax; c.minCleanHits = minClean; c.minCleanHitsNoWedge = minCleanNoWedge; c.maxRmsPull = maxRms; return c; }
 	public double recTLo() { return recTLo; }
 	public double recTHi() { return recTHi; }
 	public double recTotMin() { return recTotMin; }
