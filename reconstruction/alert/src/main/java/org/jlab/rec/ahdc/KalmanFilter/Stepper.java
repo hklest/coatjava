@@ -1,6 +1,7 @@
 package org.jlab.rec.ahdc.KalmanFilter;
 
 import org.jlab.clas.tracking.kalmanfilter.Material;
+import org.jlab.detector.base.AlertTier1;
 
 import java.util.Arrays;
 
@@ -12,10 +13,14 @@ import java.util.Arrays;
  * @author Felix Touchte Codjo
  */
 public class Stepper {
+	/** Multiple-scattering bookkeeping (radiation-length fraction per step), on with the Tier-1 key. */
+	public static final boolean MS_ENABLED = AlertTier1.on();
+
 	public double[] y; // position and momentum coordinates
 	public double   h; // step size, managed in Propagator
 	public Material material; // managed in Propagator
 	public double   s; 
+	public double   sumRadLenFrac;
 	public double   sTot        = 0; 
 	public double   s_drift     = 0; 
 	public boolean  is_in_drift = false; 
@@ -32,6 +37,7 @@ public class Stepper {
 		this.h = stepper.h;
 		this.material = stepper.material;
 		this.s = stepper.s;
+		this.sumRadLenFrac = stepper.sumRadLenFrac;
 		this.sTot = stepper.sTot;
 		this.s_drift = stepper.s_drift;
 		this.is_in_drift = stepper.is_in_drift;
@@ -45,6 +51,7 @@ public class Stepper {
 		this.h = stepper.h;
 		this.material = stepper.material;
 		this.s = stepper.s;
+		this.sumRadLenFrac = stepper.sumRadLenFrac;
 		this.sTot = stepper.sTot;
 		this.s_drift = stepper.s_drift;
 		this.is_in_drift = stepper.is_in_drift;
@@ -55,6 +62,7 @@ public class Stepper {
     // the initialisation is done in the KFitter.predict()
 	public void initialize(boolean direction) {
 		this.s           = 0;
+		this.sumRadLenFrac = 0;
 		this.dEdx        = 0;
 		this.direction   = direction;
 		this.is_in_drift = false;

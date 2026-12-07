@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.logging.Logger;
 
+import org.jlab.detector.base.AlertTier1;
 import org.jlab.detector.calib.utils.DatabaseConstantProvider;
 import org.jlab.geom.detector.alert.AHDC.AlertDCDetector;
 import org.jlab.geom.detector.alert.AHDC.AlertDCFactory;
@@ -31,7 +32,7 @@ public class AHDCEngine extends ReconstructionEngine {
     static final Logger LOGGER = Logger.getLogger(AHDCEngine.class.getName());
 
     private AlertDCDetector AHDCdet = null;
-    private ModeAHDC ahdcExtractor = new ModeAHDC();
+    private ModeAHDC ahdcExtractor;
 
     // AHDC calibration tables (instance-level, refreshed on run change)
     private IndexedTable ahdcTimeOffsetsTable;
@@ -55,6 +56,8 @@ public class AHDCEngine extends ReconstructionEngine {
     @Override
     public boolean init() {
 
+        AlertTier1.configure(this.getEngineConfigString(AlertTier1.YAML_KEY));
+        ahdcExtractor = new ModeAHDC(); // reads its switches here, after the master key is set
         Map<String, Integer> tableMap = new HashMap<>();
         tableMap.put("/calibration/alert/ahdc/time_offsets", 3);
         tableMap.put("/calibration/alert/ahdc/time_to_distance_wire", 3);
@@ -100,6 +103,8 @@ public class AHDCEngine extends ReconstructionEngine {
 
             RecoBankWriter writer = new RecoBankWriter();
             DataBank recoHitsBank = writer.fillAHDCHitsBank(event, AHDC_Hits);
+            // rerunning on reconstructed input: replace, don't duplicate, an existing hits bank
+            if (AlertTier1.on() && event.hasBank("AHDC::hits")) event.removeBank("AHDC::hits");
             if (recoHitsBank != null) event.appendBank(recoHitsBank);
         }
         return true;

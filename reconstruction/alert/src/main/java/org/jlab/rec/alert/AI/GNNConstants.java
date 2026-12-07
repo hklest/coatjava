@@ -1,5 +1,7 @@
 package org.jlab.rec.alert.AI;
 
+import org.jlab.detector.base.AlertTier1;
+
 /** Normalization and graph-construction constants for the GNN track finder.
  *  Mirrors track-finding/gnn/config.py — keep in sync with the training config.
  */
@@ -18,7 +20,10 @@ final class GNNConstants {
     static final int   MIN_NODES          = 3;
 
     // Graph construction
-    static final int   MAX_LAYER_GAP      = 2;
+    // The layer gap is 3 with the Tier-1 key on and 2 (stock) otherwise. GAP_NORM keeps the model's
+    // dlayer feature scale (gap / 2) fixed when MAX_LAYER_GAP is raised.
+    static final int   MAX_LAYER_GAP      = AlertTier1.on() ? 3 : 2;
+    static final double GAP_NORM          = 2.0;
     static final double MAX_EDGE_DISTANCE = 35.0;              // mm
     static final double MAX_EDGE_DIST_SQ  = MAX_EDGE_DISTANCE * MAX_EDGE_DISTANCE;
 
@@ -39,4 +44,11 @@ final class GNNConstants {
     // after the method call.
     static final double TRACK_SCORE_THRESHOLD = 0.1;
     static final int    MIN_TRACK_NODES       = 3;
+
+    // Tier-1 extraction: pairwise time gate and total track time span (ns), ATOF nodes may not bridge
+    // AHDC components, and components may not merge across non-adjacent hits of one layer
+    static final double  TIME_GATE         = 260.0;
+    static final double  TIME_SPAN         = 280.0;
+    static final boolean ALLOW_ATOF_BRIDGE = false;
+    static final boolean COMP_LAYER_GUARD  = true;
 }
