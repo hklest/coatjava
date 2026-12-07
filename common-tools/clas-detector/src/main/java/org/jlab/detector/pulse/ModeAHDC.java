@@ -2,6 +2,7 @@ package org.jlab.detector.pulse;
 
 import java.util.List;
 import java.util.ArrayList;
+import org.jlab.detector.base.AlertTier1;
 import org.jlab.io.base.DataBank;
 import org.jlab.io.base.DataEvent;
 import org.jlab.jnp.hipo4.data.Bank;
@@ -44,6 +45,22 @@ public class ModeAHDC extends HipoExtractor  {
     private final float defaultBaseline = 300;
     // dream clock for fine timestamp correction
     private final float dream_clock = 8.0f;
+
+    // Tier-1 tail-aware waveform extraction (tail baseline fit, first threshold crossing, falling-edge clip fix,
+    // pile-up waveform type 3, early-rise baseline fix, ToT cut of 225 ns), all enabled with the AlertTier1 key.
+    // Read lazily on first use: the extractor is constructed before the engines apply the key.
+    private boolean TIER1;
+    private boolean switchesLoaded = false;
+    //Tail baseline model: decay constant of the tail in samples, quiet pedestal, ridge weight of the pedestal prior
+    private static final double TAIL_TAU = 5.75;
+    private static final double PED_QUIET = 260.1;
+    private static final double TAIL_LAM = 2.0;
+
+    private void ensureSwitches() {
+        if (switchesLoaded) return;
+        switchesLoaded = true;
+        TIER1 = AlertTier1.on();
+    }
     
     //Waveform types:
     //wfType 6 ⇒ too small (nsamples <= 10)
@@ -62,6 +79,7 @@ public class ModeAHDC extends HipoExtractor  {
         private int numberOfBins;
         private int effectiveNumberOfBins;
         private short[] samples;
+        private double tailAmp = 0.0;
     }
     
     /**
@@ -91,6 +109,7 @@ public class ModeAHDC extends HipoExtractor  {
      */
     public void baselineComputation(AHDCPulse p)
     {
+        ensureSwitches();
         //Default baseline
         float adcOffset = 0;
         
@@ -105,6 +124,107 @@ public class ModeAHDC extends HipoExtractor  {
         }
         else {this.assignInvalidType(p);}//invalid, too short wf
         p.pedestal = adcOffset;
+    }
+
+    /**
+     * Tail-aware baseline estimation.
+     * Regime 1 fits y_i = b0 + A * exp(-t_i / TAIL_TAU) with a Ridge prior pulling b0 toward PED_QUIET.
+     * Regime 2 recovers quiet pedestal when the signal starts rising inside samples[0..3].
+     */
+    private void fitTailBaseline(AHDCPulse p) {
+        double ped4 = p.pedestal;
+        p.tailAmp = 0.0;
+        int effN = Math.min(p.effectiveNumberOfBins, p.numberOfBins);
+        if (effN <= 0) return;
+
+        // Regime 1: decaying tail from an earlier hit
+        if (ped4 > PED_QUIET + 30.0 && p.samples[0] > p.samples[Math.min(3, effN - 1)] + 10) {
+            int kMin = 0;
+            int maxWalk = Math.min(20, effN);
+            for (int b = 1; b < maxWalk; b++) {
+                if (p.samples[b] < p.samples[kMin]) {
+                    kMin = b;
+                }
+                int lookEnd = Math.min(b + 5, effN);
+                int maxAhead = p.samples[b];
+                for (int j = b + 1; j < lookEnd; j++) {
+                    if (p.samples[j] > maxAhead) maxAhead = p.samples[j];
+                }
+                if (maxAhead - p.samples[kMin] > 40 && p.samples[b] > p.samples[kMin] + 5) {
+                    break;
+                }
+            }
+
+            int kEnd = Math.max(3, Math.min(kMin, 14));
+            int limit = Math.min(kEnd, effN - 1);
+            int[] idx = new int[limit + 1];
+            int count = 0;
+            int last = 0;
+            idx[count++] = 0;
+            for (int bi = 1; bi <= limit; bi++) {
+                if (p.samples[bi] <= p.samples[last] + 25) {
+                    idx[count++] = bi;
+                    last = bi;
+                } else {
+                    break;
+                }
+            }
+
+            if (count >= 3) {
+                double sumE = 0.0, sumE2 = 0.0, sumY = 0.0, sumEY = 0.0;
+                for (int i = 0; i < count; i++) {
+                    int bi = idx[i];
+                    double e = Math.exp(-bi / TAIL_TAU);
+                    double y = p.samples[bi];
+                    sumE += e;
+                    sumE2 += e * e;
+                    sumY += y;
+                    sumEY += e * y;
+                }
+                double m00 = count + TAIL_LAM;
+                double m01 = sumE;
+                double m11 = sumE2;
+                double r0 = sumY + TAIL_LAM * PED_QUIET;
+                double r1 = sumEY;
+                double det = m00 * m11 - m01 * m01;
+                if (Math.abs(det) > 1e-12) {
+                    double b0 = (m11 * r0 - m01 * r1) / det;
+                    double amp = (m00 * r1 - m01 * r0) / det;
+                    if (amp > 0.0) {
+                        if (b0 < 180.0 || (b0 > 340.0 && b0 <= 410.0)) {
+                            b0 = Math.max(180.0, Math.min(340.0, b0));
+                            amp = (m11 > 1e-12) ? Math.max(0.0, (r1 - b0 * m01) / m11) : 0.0;
+                        }
+                        if (amp > 15.0) {
+                            p.pedestal = (float) b0;
+                            p.tailAmp = amp;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Regime 2: early rise inside baseline window samples[0..3]
+        if (TIER1 && p.tailAmp == 0.0) {
+            if (ped4 > PED_QUIET + 30.0
+                    && p.samples[0] <= 340
+                    && p.samples[3] > p.samples[0] + 20
+                    && p.samples[1] >= p.samples[0] - 10
+                    && p.samples[2] >= p.samples[0] - 5) {
+                double sum = p.samples[0];
+                int cnt = 1;
+                for (int j = 1; j < 3; j++) {
+                    if (p.samples[j] <= p.samples[0] + 15) {
+                        sum += p.samples[j];
+                        cnt++;
+                    } else {
+                        break;
+                    }
+                }
+                double b0 = Math.max(180.0, Math.min(340.0, sum / cnt));
+                p.pedestal = (float) b0;
+            }
+        }
     }
     
     /**
@@ -139,6 +259,7 @@ public class ModeAHDC extends HipoExtractor  {
      */
     public int waveformADCProcessing(AHDCPulse p)
     {
+        ensureSwitches();
         //int numberOfBins = this.samples.length;
         
         //Initialize to dummy values
@@ -157,8 +278,11 @@ public class ModeAHDC extends HipoExtractor  {
         
         //Looping through samples
         for (int bin = 0; bin < p.numberOfBins; bin++){
+            float pedBin = (TIER1 && p.tailAmp > 0.0)
+                    ? (float) (p.pedestal + p.tailAmp * Math.exp(-bin / TAIL_TAU))
+                    : p.pedestal;
             //Baseline subtraction
-            p.samples[bin] = (short) Math.max(p.samples[bin] - p.pedestal, 0);
+            p.samples[bin] = (short) Math.max(p.samples[bin] - pedBin, 0);
             //Look for maximum
             if ((p.adcMax < p.samples[bin]) && (bin >= nBaselineSamples)) { // the max should not be in the baseline
                 p.adcMax = p.samples[bin];
@@ -169,7 +293,7 @@ public class ModeAHDC extends HipoExtractor  {
             
             //Check for saturation: if the sample exceeds the ths
             //and if it belongs to a group of saturating samples
-            if(p.samples[bin]>(this.ADC_LIMIT-p.pedestal)){
+            if(p.samples[bin]>(this.ADC_LIMIT-pedBin)){
                 //if this is the first sample saturating, start a new plateau
                 if(nsaturating==0) startPlateau = bin;
                 //else continue the plateau
@@ -223,6 +347,7 @@ public class ModeAHDC extends HipoExtractor  {
      *
      */
     public int waveformCFAprocessing(AHDCPulse p){
+        ensureSwitches();
         
         //Initialization
         p.leadingEdgeTime = -9999;
@@ -254,14 +379,17 @@ public class ModeAHDC extends HipoExtractor  {
             //Crossing the threshold before the peak
             int binRise = -99;
             float slopeRise = 0;
-            for (int bin = 0; bin < p.binMax - 1; bin++){
+            int riseMax = TIER1 ? p.binMax : p.binMax - 1;
+            for (int bin = 0; bin < riseMax; bin++){
                 if (p.samples[bin] < threshold && p.samples[bin+1] >= threshold && p.samples[bin+1] < ADC_LIMIT) {
                     binRise = bin; //Here we keep only the last time the signal crosses the threshold
                     slopeRise = p.samples[binRise+1] - p.samples[binRise];
+                    if (TIER1) break;
                 } 
                 else if (bin > 0 && p.samples[bin] < threshold && p.samples[bin+1] >= threshold) { // we enter here if p.samples[bin+1] >= ADC_LIMIT; in that scenario, the slope is underestimated
                     binRise = bin;
                     slopeRise = p.samples[binRise] - p.samples[binRise-1]; // we extrapolate using the previous slope
+                    if (TIER1) break;
                 }
             }
             //If the waveform does not cross the ths before the peak
@@ -285,7 +413,7 @@ public class ModeAHDC extends HipoExtractor  {
                 if (p.samples[bin] > threshold
                     && p.samples[bin+1] <= threshold
                     && p.samples[bin]>0
-                    && p.samples[bin+1]>0){
+                    && (p.samples[bin+1]>0 || (TIER1 && bin + 1 < p.effectiveNumberOfBins))){
                     binFall = bin+1;
                     break; //We keep only the first time the signal crosses back the threshold
                 }
@@ -308,7 +436,7 @@ public class ModeAHDC extends HipoExtractor  {
             
             p.timeOverThreshold = p.trailingEdgeTime - p.leadingEdgeTime;
             // if binFall == -99, the ToT does not make sense
-            if (p.timeOverThreshold < 300 && binFall > 0) this.assignValidType(4, p); // tot too small
+            if (p.timeOverThreshold < (TIER1 ? 225 : 300) && binFall > 0) this.assignValidType(4, p); // tot too small
         } 
         else { // there are necessary type 1, so we use the slope_max
             if (p.wftype == 1) {
@@ -335,6 +463,7 @@ public class ModeAHDC extends HipoExtractor  {
      *
      */
     public int computeTimeUsingConstantFractionDiscriminator(AHDCPulse p){
+        ensureSwitches();
         //Dummy values for hits for which the leading edge is not defined
         p.constantFractionTime = -99;
         if(p.wftype>=4) return 0;
@@ -374,6 +503,196 @@ public class ModeAHDC extends HipoExtractor  {
         return 0;
     }
     
+    private AHDCPulse copyBoundedMeta(AHDCPulse src, short[] subSamples, int effN, int binMax, int winStart, int winEnd) {
+        AHDCPulse out = new AHDCPulse();
+        out.id = src.id;
+        out.timestamp = src.timestamp;
+        out.time_ZS = src.time_ZS;
+        out.pedestal = src.pedestal;
+        out.tailAmp = src.tailAmp;
+        out.numberOfBins = src.numberOfBins;
+        out.effectiveNumberOfBins = effN;
+        out.samples = subSamples;
+        out.binMax = binMax;
+        out.time = (binMax + src.time_ZS) * this.samplingTime;
+        float sum = 0.0f;
+        for (int b = winStart; b <= winEnd; b++) {
+            sum += subSamples[b];
+        }
+        out.integral = sum;
+        if (binMax - 1 >= winStart && binMax + 1 <= winEnd) {
+            out.adcMax = (subSamples[binMax - 1] + subSamples[binMax] + subSamples[binMax + 1]) / 3.0f;
+        } else {
+            out.adcMax = subSamples[binMax];
+        }
+        return out;
+    }
+
+    private void runBoundedCFA(AHDCPulse p, int winStart, int winEnd, boolean isFirstPeak) {
+        p.leadingEdgeTime = -9999;
+        p.trailingEdgeTime = -9999;
+        p.timeOverThreshold = -9999;
+        if (p.binMax < winStart) {
+            this.assignValidType(5, p);
+            return;
+        }
+
+        float threshold = this.amplitudeFractionCFA * p.adcMax;
+        if (threshold < ADC_LIMIT) {
+            int binRise = -99;
+            float slopeRise = 0;
+            int riseMax = TIER1 ? p.binMax : p.binMax - 1;
+            for (int bin = winStart; bin < riseMax; bin++) {
+                if (p.samples[bin] < threshold && p.samples[bin + 1] >= threshold && p.samples[bin + 1] < ADC_LIMIT) {
+                    binRise = bin;
+                    slopeRise = p.samples[binRise + 1] - p.samples[binRise];
+                    if (TIER1) break;
+                } else if (bin > winStart && p.samples[bin] < threshold && p.samples[bin + 1] >= threshold) {
+                    binRise = bin;
+                    slopeRise = p.samples[binRise] - p.samples[binRise - 1];
+                    if (TIER1) break;
+                }
+            }
+            if (binRise == -99) {
+                p.leadingEdgeTime = (winStart + p.time_ZS) * this.samplingTime;
+            } else {
+                float fittedBinRise = (slopeRise == 0) ? binRise : binRise + (threshold - p.samples[binRise]) / slopeRise;
+                p.leadingEdgeTime = (fittedBinRise + p.time_ZS) * this.samplingTime;
+            }
+
+            int binFall = -99;
+            int fallLimit = isFirstPeak ? winEnd : p.numberOfBins - 1;
+            for (int bin = p.binMax; bin < fallLimit; bin++) {
+                if (p.samples[bin] > threshold
+                        && p.samples[bin + 1] <= threshold
+                        && p.samples[bin] > 0
+                        && (p.samples[bin + 1] > 0 || (TIER1 && bin + 1 < p.effectiveNumberOfBins))) {
+                    binFall = bin + 1;
+                    break;
+                }
+            }
+            if (binFall != -99) {
+                float slopeFall = p.samples[binFall] - p.samples[binFall - 1];
+                float fittedBinFall = (slopeFall == 0) ? binFall : binFall - 1 + (threshold - p.samples[binFall - 1]) / slopeFall;
+                p.trailingEdgeTime = (fittedBinFall + p.time_ZS) * this.samplingTime;
+            } else if (isFirstPeak) {
+                double slope = (p.samples[winEnd] - p.samples[p.binMax]) / (double) Math.max(1, winEnd - p.binMax);
+                double extraBins = (slope < -1e-6) ? (threshold - p.samples[winEnd]) / slope : 0.0;
+                extraBins = Math.max(0.0, Math.min(extraBins, 8.0));
+                p.trailingEdgeTime = ((float) (winEnd + extraBins) + p.time_ZS) * this.samplingTime;
+            } else {
+                p.trailingEdgeTime = (p.effectiveNumberOfBins - 1 + p.time_ZS) * this.samplingTime;
+            }
+
+            p.timeOverThreshold = p.trailingEdgeTime - p.leadingEdgeTime;
+            if (binRise == -99) {
+                this.assignValidType(5, p);
+            } else if (p.timeOverThreshold < 225) {
+                this.assignValidType(4, p);
+            } else {
+                this.assignValidType(3, p);
+            }
+        } else {
+            this.assignValidType(5, p);
+        }
+    }
+
+    private AHDCPulse extractPeak1Bounded(AHDCPulse src, short[] origSamples, int p1, int v) {
+        short[] sub = new short[src.numberOfBins];
+        System.arraycopy(origSamples, 0, sub, 0, v + 1);
+        AHDCPulse out = copyBoundedMeta(src, sub, v + 1, p1, 0, v);
+        runBoundedCFA(out, 0, v, true);
+        return out;
+    }
+
+    private AHDCPulse extractPeak2Bounded(AHDCPulse src, short[] origSamples, int v, int effN) {
+        short[] sub = new short[src.numberOfBins];
+        double vAmp = origSamples[v];
+        int binMax2 = v;
+        for (int b = v; b < effN; b++) {
+            double tailEst = vAmp * Math.exp(-(b - v) / TAIL_TAU);
+            sub[b] = (short) Math.max(origSamples[b] - (float) tailEst, 0);
+            if (sub[b] > sub[binMax2]) {
+                binMax2 = b;
+            }
+        }
+        AHDCPulse out = copyBoundedMeta(src, sub, effN, binMax2, v, effN - 1);
+        runBoundedCFA(out, v, effN - 1, false);
+        return out;
+    }
+
+    /**
+     * Pileup detection and bounded sub-window extraction (wftype = 3).
+     * Returns null if no separated pileup peaks with a qualifying valley are found.
+     */
+    private List<AHDCPulse> resolvePileupWF3(AHDCPulse p) {
+        int effN = Math.min(p.effectiveNumberOfBins, p.numberOfBins);
+        if (effN <= nBaselineSamples) return null;
+
+        List<Integer> rawPeaks = new ArrayList<>();
+        for (int b = nBaselineSamples; b < effN; b++) {
+            if (p.samples[b] < 60) continue;
+            int lo = Math.max(nBaselineSamples, b - 2);
+            int hi = Math.min(effN - 1, b + 2);
+            boolean isMax = true;
+            for (int j = lo; j <= hi; j++) {
+                if (p.samples[j] > p.samples[b] || (j < b && p.samples[j] == p.samples[b])) {
+                    isMax = false;
+                    break;
+                }
+            }
+            if (isMax) rawPeaks.add(b);
+        }
+
+        List<Integer> peaks = new ArrayList<>();
+        for (int b : rawPeaks) {
+            if (peaks.isEmpty()) {
+                peaks.add(b);
+            } else {
+                int last = peaks.get(peaks.size() - 1);
+                if (b - last < 4) {
+                    if (p.samples[b] > p.samples[last]) {
+                        peaks.set(peaks.size() - 1, b);
+                    }
+                } else {
+                    peaks.add(b);
+                }
+            }
+        }
+        if (peaks.size() < 2) return null;
+
+        int bestP1 = -1, bestP2 = -1, bestV = -1, bestMinPeak = -1;
+        for (int k = 0; k < peaks.size() - 1; k++) {
+            int cand1 = peaks.get(k);
+            int cand2 = peaks.get(k + 1);
+            if (cand2 - cand1 < 4) continue;
+            int v = cand1 + 1;
+            for (int b = cand1 + 2; b < cand2; b++) {
+                if (p.samples[b] < p.samples[v]) v = b;
+            }
+            int minPeak = Math.min(p.samples[cand1], p.samples[cand2]);
+            if (minPeak - p.samples[v] >= 50 && p.samples[v] <= 0.72 * minPeak) {
+                if (minPeak > bestMinPeak) {
+                    bestMinPeak = minPeak;
+                    bestP1 = cand1;
+                    bestP2 = cand2;
+                    bestV = v;
+                }
+            }
+        }
+        if (bestP1 < 0) return null;
+
+        short[] origSamples = p.samples;
+        List<AHDCPulse> out = new ArrayList<>();
+        boolean earlyPrePulse = (bestP1 <= 5 && origSamples[bestP2] > origSamples[bestP1]);
+        if (earlyPrePulse) {
+            out.add(extractPeak2Bounded(p, origSamples, bestV, effN));
+        } else {
+            out.add(extractPeak1Bounded(p, origSamples, bestP1, bestV));
+        }
+        return out;
+    }
+
     /**
      * Apply fine timestamp correction
      *
@@ -400,6 +719,7 @@ public class ModeAHDC extends HipoExtractor  {
      */
     @Override
     public List<Pulse> extract(NamedEntry pars, int id, long timestamp, long time_ZS, short... samples){
+        ensureSwitches();
         
         //Initialize everything each time a new wf is read
         //and new adc information is extracted.
@@ -416,21 +736,38 @@ public class ModeAHDC extends HipoExtractor  {
 
         //Baseline computation
         this.baselineComputation(pulse);
+
+        if (TIER1 && pulse.wftype != 6 && pulse.numberOfBins >= nBaselineSamples + 1) {
+            this.fitTailBaseline(pulse);
+        }
         
         //Get the ADC information from the pulse (peak ADC and time, integral)
         this.waveformADCProcessing(pulse);
-        
-        //Get the time overr threshold
-        this.waveformCFAprocessing(pulse);
-        
-        //Get the CFD time
-        this.computeTimeUsingConstantFractionDiscriminator(pulse);
-        
-        // Fine timestamp correction on leadingEdgeTime
-        this.fineTimeStampCorrection(timestamp, dream_clock, pulse);
-        
+
+        List<AHDCPulse> resolved = null;
+        if (TIER1 && pulse.wftype != 6 && pulse.wftype != 1 && pulse.binMax >= 0 && pulse.adcMax > 0) {
+            resolved = this.resolvePileupWF3(pulse);
+        }
+
         List<Pulse> output = new ArrayList<>();
-        output.add(pulse);
+        if (resolved != null) {
+            for (AHDCPulse rp : resolved) {
+                this.computeTimeUsingConstantFractionDiscriminator(rp);
+                this.fineTimeStampCorrection(timestamp, dream_clock, rp);
+                output.add(rp);
+            }
+        } else {
+            //Get the time overr threshold
+            this.waveformCFAprocessing(pulse);
+            
+            //Get the CFD time
+            this.computeTimeUsingConstantFractionDiscriminator(pulse);
+            
+            // Fine timestamp correction on leadingEdgeTime
+            this.fineTimeStampCorrection(timestamp, dream_clock, pulse);
+            
+            output.add(pulse);
+        }
         return output;
     }
     
@@ -443,7 +780,7 @@ public class ModeAHDC extends HipoExtractor  {
             if (pulses != null && !pulses.isEmpty()) {
                 DataBank adc = event.createBank(adcBankName, pulses.size());
                 for (int i=0; i<pulses.size(); ++i) {
-                    copyIndices(wf, adc, i, i);
+                    copyIndices(wf, adc, TIER1 ? pulses.get(i).id : i, i);
                     adc.setInt("ADC", i, (int)pulses.get(i).adcMax);
                     adc.setFloat("time", i, pulses.get(i).time);
                     adc.setFloat("leadingEdgeTime", i, pulses.get(i).leadingEdgeTime);
