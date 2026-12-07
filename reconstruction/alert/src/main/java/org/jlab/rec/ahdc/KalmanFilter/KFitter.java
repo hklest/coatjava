@@ -6,6 +6,7 @@ import org.apache.commons.math3.linear.MatrixUtils;
 import org.apache.commons.math3.linear.RealMatrix;
 import org.apache.commons.math3.linear.RealVector;
 import org.jlab.clas.pdg.PhysicsConstants;
+import org.jlab.detector.base.AlertTier1;
 import org.jlab.clas.tracking.kalmanfilter.Material;
 import org.jlab.geom.prim.Line3D;
 import org.jlab.geom.prim.Point3D;
@@ -19,6 +20,13 @@ import org.jlab.rec.ahdc.Hit.Hit;
  * @author Felix Touchte Codjo
  */
 public class KFitter {
+
+	/** Enhanced fit (see KalmanFilter): fixed-path Jacobian, full MS noise, finite-state checks; on with the Tier-1 key. */
+	static final boolean V2 = AlertTier1.on();
+	/** Huber-robust measurement update, on with the Tier-1 key. */
+	private static final boolean HUBER_ON = AlertTier1.on();
+	private static final double HUBER_K = 2.5;
+	private static final int HUBER_ITERS = 2;
 
 	private       RealVector stateEstimation;
     private       RealMatrix errorCovariance;
@@ -48,7 +56,7 @@ public class KFitter {
 		stateEstimation = propagator.f(stepper, hit, materialHashMap);
 
 		// project the covariance matrix ahead
-		RealMatrix transitionMatrix  = F(hit, stepper1);
+		RealMatrix transitionMatrix  = V2 ? Fv2(stepper1, stepper.s) : F(hit, stepper1);
 		RealMatrix transitionMatrixT = transitionMatrix.transpose();
 
 		double px            = Math.abs(stepper.y[3]);
@@ -81,13 +89,68 @@ public class KFitter {
 		RealMatrix processNoise = MatrixUtils.createRealMatrix(new double[][]{
 				{0.0, 0.0, 0.0, 0.0, 0.0, 0.0}, {0.0, 0.0, 0.0, 0.0, 0.0, 0.0}, {0.0, 0.0, 0.0, 0.0, 0.0, 0.0}, {0.0, 0.0, 0.0, std * sigma2_px, 0.0, 0.0}, {0.0, 0.0, 0.0, 0.0, std * sigma2_py, 0.0}, {0.0, 0.0, 0.0, 0.0, 0.0, std * sigma2_pz}});
 
+		if (V2 && stepper.sumRadLenFrac > 0.0) {
+			addMultipleScattering(processNoise, p, E, s, direction);
+		}
+
 		// project the error covariance ahead P(k)- = F * P(k-1) * F' + Q
 		errorCovariance = (transitionMatrix.multiply(errorCovariance.multiply(transitionMatrixT))).add(processNoise);
+	}
+
+	public static double huberWeight(double absNormResidual, double k) {
+		if (Double.isNaN(absNormResidual) || absNormResidual <= k || !(k > 0.0)) return 1.0;
+		return Math.max(1e-4, k / absNormResidual);
 	}
 
 	public void correct(KFHit hit) {
 
 		RealMatrix measurementNoise = hit.getMeasurementNoiseMatrix();
+		if (HUBER_ON && (hit instanceof Hit)
+				&& measurementNoise.getRowDimension() == 1 && measurementNoise.getColumnDimension() == 1
+				&& Double.isFinite(measurementNoise.getEntry(0, 0)) && measurementNoise.getEntry(0, 0) > 0.0) {
+			RealVector priorState = stateEstimation.copy();
+			RealMatrix priorCov = errorCovariance.copy();
+			double r0 = measurementNoise.getEntry(0, 0);
+			double sigma0 = Math.sqrt(r0);
+			RealMatrix H0 = hit.getProjectionMatrix(priorState);
+			RealMatrix H0T = H0.transpose();
+			RealVector inn0 = hit.getInnovationVector(priorState);
+			RealMatrix identity = MatrixUtils.createRealIdentityMatrix(priorCov.getRowDimension());
+			double w = 1.0;
+			for (int iter = 0; iter <= HUBER_ITERS; iter++) {
+				double rEff = r0 / w;
+				RealMatrix R = MatrixUtils.createRealMatrix(new double[][]{{rEff}});
+				RealMatrix S = H0.multiply(priorCov).multiply(H0T).add(R);
+				RealMatrix invS = MatrixUtils.inverse(S);
+				RealMatrix K = priorCov.multiply(H0T).multiply(invS);
+				RealVector candState = priorState.add(K.operate(inn0));
+				boolean done = (iter == HUBER_ITERS);
+				double nextW = w;
+				if (!done) {
+					double rPost = Math.abs(hit.getInnovationVector(candState).getEntry(0));
+					nextW = huberWeight(rPost / sigma0, HUBER_K);
+					if (Math.abs(nextW - w) < 1e-6) {
+						done = true;
+					}
+				}
+				if (done) {
+					chi2 += inn0.dotProduct(invS.operate(inn0));
+					stateEstimation = candState;
+					RealMatrix tmpMatrix = identity.subtract(K.multiply(H0));
+					errorCovariance = tmpMatrix.multiply(priorCov.multiply(tmpMatrix.transpose()))
+							.add(K.multiply(R.multiply(K.transpose())));
+					if (V2) {
+						for (int i = 0; i < stateEstimation.getDimension(); i++) {
+							if (!Double.isFinite(stateEstimation.getEntry(i))) throw new IllegalStateException("non-finite state after update: " + hit.getClass().getSimpleName());
+						}
+					}
+					stepper.y = stateEstimation.toArray();
+					return;
+				}
+				w = nextW;
+			}
+		}
+
 		RealMatrix measurementMatrix = hit.getProjectionMatrix(stateEstimation);
 		RealMatrix measurementMatrixT = measurementMatrix.transpose();
 
@@ -111,8 +174,64 @@ public class KFitter {
 		RealMatrix tmpMatrix = identity.subtract(kalmanGain.multiply(measurementMatrix));
 		errorCovariance = tmpMatrix.multiply(errorCovariance.multiply(tmpMatrix.transpose())).add(kalmanGain.multiply(measurementNoise.multiply(kalmanGain.transpose())));
 		
+		if (V2) {
+			for (int i = 0; i < stateEstimation.getDimension(); i++) {
+				if (!Double.isFinite(stateEstimation.getEntry(i))) throw new IllegalStateException("non-finite state after update: " + hit.getClass().getSimpleName());
+			}
+		}
+
 		// Give back to the stepper the new stateEstimation
 		stepper.y = stateEstimation.toArray();
+	}
+
+	/**
+	 * Highland multiple scattering over the step just propagated, for the full
+	 * position-momentum block in the plane transverse to the track:
+	 * Q_xx = s^2 theta0^2/3, Q_xp = +-s p theta0^2/2, Q_pp = p^2 theta0^2.
+	 */
+	private void addMultipleScattering(RealMatrix processNoise, double p, double E, double s, boolean direction) {
+		double x = stepper.sumRadLenFrac;
+		double beta = p / E;
+		double theta0 = (13.6 / (beta * p)) * Math.sqrt(x) * (1.0 + 0.038 * Math.log(x / (beta * beta)));
+		if (!Double.isFinite(theta0) || theta0 <= 0.0) return;
+		double t2 = theta0 * theta0;
+		double sign = direction ? 1.0 : -1.0;
+		double[] u = {stepper.y[3] / p, stepper.y[4] / p, stepper.y[5] / p};
+		for (int i = 0; i < 3; i++) {
+			for (int j = 0; j < 3; j++) {
+				double proj = (i == j ? 1.0 : 0.0) - u[i] * u[j];
+				processNoise.addToEntry(i, j, s * s * t2 / 3.0 * proj);
+				processNoise.addToEntry(i, j + 3, sign * s * p * t2 / 2.0 * proj);
+				processNoise.addToEntry(i + 3, j, sign * s * p * t2 / 2.0 * proj);
+				processNoise.addToEntry(i + 3, j + 3, p * p * t2 * proj);
+			}
+		}
+	}
+
+	/**
+	 * Transport Jacobian by central differences of a fixed-path-length
+	 * propagation (equal steps, no closest-approach search), so the map being
+	 * differentiated is smooth.
+	 */
+	private RealMatrix Fv2(Stepper stepper1, double pathLength) {
+		final double epsPos = 1e-3; // mm
+		final double epsMom = 1e-3; // MeV/c
+		double[][] jac = new double[6][6];
+		for (int i = 0; i < 6; i++) {
+			double eps = i < 3 ? epsPos : epsMom;
+			Stepper plus  = new Stepper(stepper1.y);
+			Stepper minus = new Stepper(stepper1.y);
+			plus.initialize(stepper1.direction);
+			minus.initialize(stepper1.direction);
+			plus.y[i]  += eps;
+			minus.y[i] -= eps;
+			propagator.propagateFixedPath(plus, pathLength, materialHashMap);
+			propagator.propagateFixedPath(minus, pathLength, materialHashMap);
+			for (int j = 0; j < 6; j++) {
+				jac[j][i] = (plus.y[j] - minus.y[j]) / (2 * eps);
+			}
+		}
+		return MatrixUtils.createRealMatrix(jac);
 	}
 
 	// specific to AHDC hits
@@ -136,7 +255,7 @@ public class KFitter {
 	}
 
     public void ResetErrorCovariance(final RealMatrix initialErrorCovariance){
-        this.errorCovariance = initialErrorCovariance;  
+        this.errorCovariance = AlertTier1.on() ? initialErrorCovariance.copy() : initialErrorCovariance;
     }
     
 	private RealMatrix F(KFHit hit, Stepper stepper1) throws Exception {

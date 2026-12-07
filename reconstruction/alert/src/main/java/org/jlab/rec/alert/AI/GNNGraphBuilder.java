@@ -175,7 +175,7 @@ final class GNNGraphBuilder {
             // dphi wrapped into [-pi, pi]
             double dphi = phiRaw[s] - phiRaw[d];
             dphi = ((dphi + Math.PI) % (2.0 * Math.PI) + 2.0 * Math.PI) % (2.0 * Math.PI) - Math.PI;
-            double dlayer = (double)(absLayer[d] - absLayer[s]) / GNNConstants.MAX_LAYER_GAP;
+            double dlayer = (double)(absLayer[d] - absLayer[s]) / GNNConstants.GAP_NORM;
 
             double doca, z1, z2;
             Line3D ls = nodeLine.get(s);

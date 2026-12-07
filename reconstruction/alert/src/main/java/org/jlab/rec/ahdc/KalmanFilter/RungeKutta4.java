@@ -52,6 +52,7 @@ public class RungeKutta4 {
 
 
 		stepper.s += h;
+		if (Stepper.MS_ENABLED) stepper.sumRadLenFrac += (h / 10.0) / material_.getX0();
 		if (stepper.is_in_drift) stepper.s_drift += h;
 
 		if (stepper.direction) stepper.sTot += h;
@@ -145,6 +146,9 @@ public class RungeKutta4 {
 		stepper.dEdx += DeltaE;
 		
 		double mom_prim;
+		if (KFitter.V2 && this.stepper.direction && E - DeltaE <= mass) {
+			throw new IllegalStateException("range-out: particle stopped during forward propagation");
+		}
 		if (this.stepper.direction) mom_prim = Math.sqrt((E - DeltaE) * (E - DeltaE) - mass * mass);
 		else mom_prim = Math.sqrt((E + DeltaE) * (E + DeltaE) - mass * mass);
 
