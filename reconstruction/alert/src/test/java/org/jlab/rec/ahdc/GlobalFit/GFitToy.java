@@ -46,7 +46,7 @@ final class GFitToy {
 
 	/** proton propagator in the uniform field whose helix model (cfg.bz) agrees with it; the field points along -z as in the AHDC frame. */
 	static Propagator propagator(GFitConfig cfg) {
-		return new Propagator(field(-cfg.bz()), MaterialStack.dataBest(), cfg.beamX(), cfg.beamY());
+		return new Propagator(field(-cfg.bz()), MaterialStack.standard(), cfg.beamX(), cfg.beamY());
 	}
 
 	/** truth state (d0, phi0, ln p, z0, theta, 10 kinks): p = 0.4 GeV, theta = 85 deg, z0 = ZE. */

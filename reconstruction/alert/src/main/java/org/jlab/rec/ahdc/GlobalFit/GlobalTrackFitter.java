@@ -487,7 +487,7 @@ public final class GlobalTrackFitter {
 	 * Coarse grid of 8 momenta x 13 polar angles x 5 azimuth offsets around the seed phi with the helix model and the dbox
 	 * term, at z = ze; keeps the lowest costs whose theta differs by at least 10 degrees. Equal costs are not rare (every hit
 	 * saturated in the dbox gives a plateau of exactly equal sums), so the tie order is fixed by the sort of
-	 * {@link #argsortNumba}. Fills ws.bestU (5 per start), ws.bestF and returns the number of starts.
+	 * {@link #argsortQuick}. Fills ws.bestU (5 per start), ws.bestF and returns the number of starts.
 	 */
 	private int grid(double ze, double b0phi, GFitWorkspace ws) {
 		final int npv = 8, nth = 13;
@@ -504,7 +504,7 @@ public final class GlobalTrackFitter {
 					for (int k = 0; k < nh; k++) {
 						if (ws.lkind[k] != 0) continue;
 						double sd = HelixModel.hhit(y, geo.wo, geo.wu, ws.lg[k], bzHelix, beamX, beamY, o, -1.0, false, ws.jx5, ws.j53, ws.sArc1);
-						HitTerm.dbox(sd, ws.lm[k], ws.lsig[k], ws.lh[k], false, cfg, b3);
+						HitTerm.dbox(sd, ws.lm[k], ws.lsig[k], ws.lh[k], cfg, b3);
 						F += b3[0];
 					}
 					if (zOn) {
@@ -519,7 +519,7 @@ public final class GlobalTrackFitter {
 		}
 		final int ng = q;
 		int[] ord = ws.gridOrd;
-		argsortNumba(gf, ng, ord, ws.gridTmp);
+		argsortQuick(gf, ng, ord, ws.gridTmp);
 		final double sep = 10.0 * Math.PI / 180.0 - 1e-9;
 		int nsel = 0;
 		for (int a = 0; a < ng; a++) {
@@ -549,7 +549,7 @@ public final class GlobalTrackFitter {
 	 * saturated dbox plateaus decide which starts are tried.
 	 * t receives the permutation of 0..n-1; stk is scratch for the partition stack (at least 200 ints).
 	 */
-	static void argsortNumba(double[] v, int n, int[] t, int[] stk) {
+	static void argsortQuick(double[] v, int n, int[] t, int[] stk) {
 		for (int i = 0; i < n; i++) t[i] = i;
 		if (n < 2) return;
 		stk[0] = 0; stk[1] = n - 1;

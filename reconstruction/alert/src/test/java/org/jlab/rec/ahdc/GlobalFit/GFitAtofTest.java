@@ -304,7 +304,7 @@ public class GFitAtofTest {
 		java.util.Arrays.fill(scale, 1.0);
 		off[13] = 2.0; scale[13] = 2.0;
 		AtofTerm.TrackState st = new AtofTerm.TrackState();
-		AtofTerm.attachWithIntercepts(rec, 0.0, ev, par, off, scale, false, GFitConfig.pythonDefault(), st);
+		AtofTerm.attachWithIntercepts(rec, 0.0, ev, par, off, scale, false, GFitConfig.stockDefault(), st);
 		assertEquals(2, st.ncand);
 		assertEquals(0, st.fnone);
 		assertEquals(0, st.crow[0]);
@@ -320,11 +320,11 @@ public class GFitAtofTest {
 		assertEquals(3.0, st.ct[0], 1e-12);                     // 5 - start 2
 		assertEquals(5.0, st.ct[1], 1e-12);
 		// no recalibration given: raw z
-		AtofTerm.attachWithIntercepts(rec, 0.0, ev, par, null, null, false, GFitConfig.pythonDefault(), st);
+		AtofTerm.attachWithIntercepts(rec, 0.0, ev, par, null, null, false, GFitConfig.stockDefault(), st);
 		assertEquals(10.0, st.cz[0], 0.0);
 		// nothing near the intercepts: no candidates and the none flag
 		rec[0] = 2.5; rec[8] = 2.5;
-		AtofTerm.attachWithIntercepts(rec, 0.0, ev, par, off, scale, false, GFitConfig.pythonDefault(), st);
+		AtofTerm.attachWithIntercepts(rec, 0.0, ev, par, off, scale, false, GFitConfig.stockDefault(), st);
 		assertEquals(0, st.ncand);
 		assertEquals(1, st.fnone);
 	}

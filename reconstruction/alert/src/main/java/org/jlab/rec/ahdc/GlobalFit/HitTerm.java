@@ -14,12 +14,12 @@ public final class HitTerm {
 
 	/**
 	 * dbox cost c = -2 l and its derivatives dc/dd, d2c/dd2 at signed distance d into out3. doca = measured
-	 * drift distance, sig its sigma, h the half pitch. Legacy: raw doca and hard |d|; default: doca clamped at 0 and smooth
-	 * |d| = sqrt(d^2 + delta^2) - delta. A non-finite d is replaced by 3 h and has zero derivatives.
+	 * drift distance, sig its sigma, h the half pitch. The doca is clamped at 0 and
+	 * |d| is smoothed, sqrt(d^2 + delta^2) - delta. A non-finite d is replaced by 3 h and has zero derivatives.
 	 */
-	public static void dbox(double d, double doca, double sig, double h, boolean legacy, GFitConfig c, double[] out3) {
+	public static void dbox(double d, double doca, double sig, double h, GFitConfig c, double[] out3) {
 		double e = c.boxEdge(), eps = c.boxEps(), clip = c.dboxClip(), dl = c.delta();
-		if (!legacy && doca < 0.0) doca = 0.0;
+		if (doca < 0.0) doca = 0.0;
 		boolean fin = !(Double.isNaN(d) || Double.isInfinite(d));
 		if (!fin) d = 3.0 * h;
 		double z0 = 0.5 * GFitMath.erfc(-(h / e) / SQ2) - 0.5 * GFitMath.erfc((h / e) / SQ2);
@@ -28,16 +28,10 @@ public final class HitTerm {
 		double q = pb * (1.0 - eps) + eps;
 		double cc = -2.0 * Math.log(q);
 		double a, a1, a2;
-		if (legacy) {
-			a = Math.abs(d);
-			a1 = d >= 0 ? 1.0 : -1.0;
-			a2 = 0.0;
-		} else {
-			double rr = Math.sqrt(d * d + dl * dl);
-			a = rr - dl;
-			a1 = d / rr;
-			a2 = dl * dl / (rr * rr * rr);
-		}
+		double rr = Math.sqrt(d * d + dl * dl);
+		a = rr - dl;
+		a1 = d / rr;
+		a2 = dl * dl / (rr * rr * rr);
 		double r = doca - a;
 		double rs = r / sig;
 		double lc = Math.log1p(rs * rs);

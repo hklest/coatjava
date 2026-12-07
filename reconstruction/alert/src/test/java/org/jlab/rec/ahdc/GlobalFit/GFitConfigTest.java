@@ -11,7 +11,7 @@ public class GFitConfigTest {
 
 	@Test
 	public void stockAndHighRateDiffer() {
-		GFitConfig stock = GFitConfig.pythonDefault(), high = GFitConfig.highRateDefault(), low = GFitConfig.lowRateDefault();
+		GFitConfig stock = GFitConfig.stockDefault(), high = GFitConfig.highRateDefault(), low = GFitConfig.lowRateDefault();
 		assertEquals(2.0, stock.errScale(), 0.0);
 		assertTrue(!stock.atofTaper());
 		assertEquals(0.0, stock.irlsPullCut(), 0.0);
@@ -33,7 +33,7 @@ public class GFitConfigTest {
 
 	@Test
 	public void buildersReturnModifiedCopies() {
-		GFitConfig a = GFitConfig.pythonDefault();
+		GFitConfig a = GFitConfig.stockDefault();
 		GFitConfig b = a.withBeam(1.5, -2.5).withZPrior(false).withNFlip(0).withWallUm(55.0).withAtofTimeHasStartSub(true);
 		assertNotSame(a, b);
 		assertEquals(-1.05, a.beamX(), 0.0);
@@ -51,7 +51,7 @@ public class GFitConfigTest {
 
 	@Test
 	public void packedArrays() {
-		GFitConfig c = GFitConfig.pythonDefault().withBeam(3.0, 4.0).withNFlip(1);
+		GFitConfig c = GFitConfig.stockDefault().withBeam(3.0, 4.0).withNFlip(1);
 		double[] cf = c.cf();
 		int[] ci = c.ci();
 		assertEquals(24, cf.length);

@@ -8,7 +8,7 @@ import org.junit.Test;
 /** LevMar and GlobalTrackFitter on a toy track: noiseless hits of a known state must give that state back. */
 public class GFitFitTest {
 
-	private static final GFitConfig CFG = GFitConfig.pythonDefault();
+	private static final GFitConfig CFG = GFitConfig.stockDefault();
 
 	private static void assertNearTruth(String what, double[] u, double[] truth) {
 		assertEquals(what + " d0", truth[0], u[0], 0.5);
@@ -100,7 +100,7 @@ public class GFitFitTest {
 		for (int i = 0; i < n; i++) v[i] = rnd.nextDouble();
 		v[17] = Double.NaN;
 		int[] ord = new int[n], tmp = new int[n];
-		GlobalTrackFitter.argsortNumba(v, n, ord, tmp);
+		GlobalTrackFitter.argsortQuick(v, n, ord, tmp);
 		assertEquals(17, ord[n - 1]);      // NaN sorts last
 		for (int i = 1; i < n - 1; i++) assertTrue(v[ord[i - 1]] <= v[ord[i]]);
 	}

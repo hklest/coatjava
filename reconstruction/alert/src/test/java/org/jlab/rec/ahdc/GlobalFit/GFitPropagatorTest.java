@@ -13,7 +13,7 @@ public class GFitPropagatorTest {
 	private static final double B = 5.0207, BX = -1.05, BY = 0.0;
 
 	private static Propagator prop() {
-		return new Propagator(GFitToy.field(-B), MaterialStack.dataBest(), BX, BY);
+		return new Propagator(GFitToy.field(-B), MaterialStack.standard(), BX, BY);
 	}
 
 	private static double[] state(double d0, double phi, double p, double z0, double theta) {
@@ -229,7 +229,7 @@ public class GFitPropagatorTest {
 
 	@Test
 	public void stackIsAContiguousCylinderSet() {
-		MaterialStack k = MaterialStack.dataBest();
+		MaterialStack k = MaterialStack.standard();
 		assertEquals(6, k.npl);
 		assertEquals(3.0, k.rOut[0], 0.0);
 		assertEquals(3.0 + MaterialStack.WALL_UM * 1e-3, k.rOut[1], 1e-12);
@@ -243,8 +243,8 @@ public class GFitPropagatorTest {
 		int planes = 0;
 		for (int i = 0; i < k.nreg; i++) if (k.pla[i] >= 0) planes++;
 		assertEquals(k.npl, planes);
-		MaterialStack thick = MaterialStack.dataBest(100.0);
+		MaterialStack thick = MaterialStack.standard(100.0);
 		assertEquals(3.1, thick.rOut[1], 1e-12);
-		assertTrue(MaterialStack.dataBest(100.0) == thick);
+		assertTrue(MaterialStack.standard(100.0) == thick);
 	}
 }

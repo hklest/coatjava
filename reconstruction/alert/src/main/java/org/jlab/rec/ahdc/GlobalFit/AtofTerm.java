@@ -382,7 +382,7 @@ public final class AtofTerm {
 	 */
 	public static void attach(GFitTrack t, GFitEvent ev, double[] par, double[] recalOffset, double[] recalScale,
 			boolean bankTimes, Propagator prop, GFitWorkspace ws, TrackState st) {
-		attach(t, ev, par, recalOffset, recalScale, bankTimes, prop, GFitConfig.pythonDefault(), ws, st);
+		attach(t, ev, par, recalOffset, recalScale, bankTimes, prop, GFitConfig.stockDefault(), ws, st);
 	}
 
 	/** Candidate attach with explicit configuration (taper, t_win override, bar filter, wedge phi window). */

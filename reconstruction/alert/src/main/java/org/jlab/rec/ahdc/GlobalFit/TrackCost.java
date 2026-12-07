@@ -164,7 +164,7 @@ public final class TrackCost {
 		int nh = ws.nh;
 		for (int k = 0; k < nh; k++) {
 			double d = ws.D[k];
-			HitTerm.dbox(d, ws.lm[k], ws.lsig[k], ws.lh[k], false, cfg, b3);
+			HitTerm.dbox(d, ws.lm[k], ws.lsig[k], ws.lh[k], cfg, b3);
 			double l = -0.5 * b3[0], ld = -0.5 * b3[1], ldd = -0.5 * b3[2];
 			double ls = 0.0, lss = 0.0, lds = 0.0;
 			ws.outH[3 * k] = l; ws.outH[3 * k + 1] = d; ws.outH[3 * k + 2] = ws.S[k];

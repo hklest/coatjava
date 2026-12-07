@@ -81,7 +81,7 @@ public final class HitRecovery {
 	/**
 	 * Recovery of one track: base is its fit (t's hits), out receives the result after recovery (a copy of base when nothing is
 	 * accepted; base and out may be the same object). Returns the number of rows added in total; the accepted rows are in
-	 * {@code ws.rec}. A base with status other than 0 or a non-finite state adds nothing (recover.internal_u).
+	 * {@code ws.rec}. A base with status other than 0 or a non-finite state adds nothing.
 	 */
 	public int recover(GFitTrack t, GFitEvent ev, AtofPositionTable tab, boolean bankTimes, GFitResult base, GFitWorkspace ws, GFitResult out) {
 		final Scratch s = ws.rec;
@@ -216,7 +216,7 @@ public final class HitRecovery {
 		return s.nsel;
 	}
 
-	/** recover.crossings for one track: ok (status 0 and finite state), crossed layers, crossing wires, track hits per layer; s.u = the internal state. */
+	/** Layer crossings of one track: ok (status 0 and finite state), crossed layers, crossing wires, track hits per layer; s.u = the internal state. */
 	private void crossings(GFitTrack cur, GFitResult res, GFitWorkspace ws, Scratch s) {
 		Arrays.fill(s.crossed, false); Arrays.fill(s.has, false); Arrays.fill(s.missing, false);
 		Arrays.fill(s.gstar, -1);
@@ -275,7 +275,7 @@ public final class HitRecovery {
 	}
 
 	/**
-	 * recover.probe for one track: (l, signed d, cell margin s) of the candidates 0..nc-1 as hits of the state u, propagation model,
+	 * Candidate probe of one track: (l, signed d, cell margin s) of the candidates 0..nc-1 as hits of the state u, propagation model,
 	 * hit term only (no ATOF term). Processed in chunks of the workspace hit capacity.
 	 */
 	private void probe(double[] u, GFitWorkspace ws, Scratch s) {
@@ -293,7 +293,7 @@ public final class HitRecovery {
 			cost.predict(u, 1, NPAR, false, true, ws.th0, ws);
 			for (int k = 0; k < m; k++) {
 				double d = ws.D[k];
-				HitTerm.dbox(d, ws.lm[k], ws.lsig[k], ws.lh[k], false, cfg, b3);
+				HitTerm.dbox(d, ws.lm[k], ws.lsig[k], ws.lh[k], cfg, b3);
 				s.cL[a + k] = -0.5 * b3[0]; s.cD[a + k] = d; s.cS[a + k] = ws.S[k];
 			}
 		}

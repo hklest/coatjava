@@ -26,13 +26,13 @@ public final class MaterialStack {
 	public final int[] mat, nst, seg, pla;
 	public final int npl = NPL;
 
-	/** the data_best stack on the proton tables with the {@link #WALL_UM} wall (cached, immutable). */
-	public static MaterialStack dataBest() {
-		return dataBest(WALL_UM);
+	/** the default material stack on the proton tables with the {@link #WALL_UM} wall (cached, immutable). */
+	public static MaterialStack standard() {
+		return standard(WALL_UM);
 	}
 
-	/** the data_best stack with a Kapton wall of {@code wallUm} um, one cached instance per wall value (immutable, thread safe). */
-	public static synchronized MaterialStack dataBest(double wallUm) {
+	/** the default material stack with a Kapton wall of {@code wallUm} um, one cached instance per wall value (immutable, thread safe). */
+	public static synchronized MaterialStack standard(double wallUm) {
 		return CACHE.computeIfAbsent(wallUm, w -> new MaterialStack(StoppingTables.proton(), w));
 	}
 
