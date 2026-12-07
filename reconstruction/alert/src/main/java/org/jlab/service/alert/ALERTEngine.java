@@ -11,6 +11,7 @@ import java.util.Iterator;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Function;
 
 import org.jlab.clas.reco.ReconstructionEngine;
 import org.jlab.clas.swimtools.Swim;
@@ -34,6 +35,7 @@ import org.jlab.rec.ahdc.AHDCCluster.AHDCCluster;
 import org.jlab.rec.ahdc.DocaCluster.DocaCluster;
 import org.jlab.rec.ahdc.DocaCluster.DocaClusterRefiner;
 import org.jlab.rec.ahdc.HelixFit.HelixFitJava;
+import org.jlab.rec.ahdc.GlobalFit.GFitConfig;
 import org.jlab.rec.ahdc.KalmanFilter.KalmanFilter;
 import org.jlab.rec.ahdc.KalmanFilter.RadialKFHit;
 import org.jlab.rec.ahdc.TrackFindingMode;
@@ -83,7 +85,21 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  *     ALERT:
  *       Mode: "AI_GNN"   # track-finding strategy; see TrackFindingMode
  *                        # (AI_MLP | CV_Distance | CV_Hough | AI_GNN)
+ *       gfit: "false"          # event-level global track fit, writes AHDC::gtrack
+ *       gfitRecovery: "true"   # hit recovery after the fit (only with gfit)
+ *       gfitMinHits: absent    # fit only tracks with at least this many fit hits (only with gfit)
+ *       gfitWallUm: absent     # target wall [um] of the fit, a number in [0, 1000); absent = default wall
  * }</pre>
+ *
+ * The switches {@code gfit} and {@code gfitRecovery} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
+ * {@code gfitWallUm} a number in [0, 1000); any other value makes {@link #init()} fail. With {@code gfit} off the engine
+ * output is unchanged and nothing of the fit is loaded. With it on, the fit runs after the second Kalman-filter pass and needs
+ * the CCDB tables /geometry/beam/position, /geometry/alert/ahdc/beam_offset, /calibration/alert/atof/gfit_position and
+ * /calibration/alert/atof/gfit_bar_z (plus /calibration/alert/ahdc/time_offsets and time_to_distance_wire with recovery);
+ * for a run that lacks one, AHDC::gtrack is not written. A track with fewer than {@code gfitMinHits} fit hits is not fitted:
+ * its AHDC::gtrack row has status 5, flag 4096 and the Kalman-filter state. With the master key on the fit uses the
+ * high-rate configuration, or the low-rate one when the run has fewer than 14 ATOF wedges per event on average; with the
+ * key off it is the stock fit.
  *
  * The master key {@code hcTier1: "true"} (global section of the YAML, see {@link AlertTier1}; off by default) turns on the
  * high-occupancy reconstruction changes of this engine: the beam position of the run in the Kalman filter (CCDB tables
@@ -140,6 +156,82 @@ public class ALERTEngine extends ReconstructionEngine {
     /** the residual of a hit above this many times its doca error removes it from the track (Tier-1). */
     private static final double HITCLEAN_NSIG = 3.0;
 
+    // Global track fit switches (ALERT.gfit* YAML keys)
+    private boolean gfitOn = false;
+    private boolean gfitRecovery = true;
+    /** fit only tracks with at least this many fit hits (YAML gfitMinHits), 0 = off. */
+    private int gfitMinHits = 0;
+    /** target wall override [um] (YAML gfitWallUm), NaN = the default wall of the fit. */
+    private double gfitWallUm = Double.NaN;
+
+    /** global track fit, constructed in init() only when gfit is on. */
+    private GFitEngineAdapter gfit;
+
+    boolean isGfitOn() { return gfitOn; }
+    boolean isGfitRecovery() { return gfitRecovery; }
+    int getGfitMinHits() { return gfitMinHits; }
+    double getGfitWallUm() { return gfitWallUm; }
+
+    /**
+     * Read the gfit* YAML keys and register AHDC::gtrack when gfit is on.
+     * @return false if a switch holds anything other than "true" or "false", gfitMinHits is not a non-negative
+     *         integer or gfitWallUm not a number in [0, 1000)
+     */
+    boolean readGfitConfig() {
+        return readGfitConfig(this::getEngineConfigString);
+    }
+
+    boolean readGfitConfig(Function<String, String> config) {
+        Boolean on = readSwitch(config, "gfit", false);
+        Boolean recovery = readSwitch(config, "gfitRecovery", true);
+        int minHits = readCount(config, "gfitMinHits");
+        String wallStr = config.apply("gfitWallUm");
+        double wallUm = Double.NaN;
+        boolean wallOk = true;
+        if (wallStr != null) {
+            try {
+                wallUm = Double.parseDouble(wallStr.trim());
+            } catch (NumberFormatException ignored) {
+                wallUm = -1.0;
+            }
+            if (!(Double.isFinite(wallUm) && wallUm >= 0.0 && wallUm < 1000.0)) {
+                LOGGER.severe("Invalid option parsed for ALERT gfitWallUm: " + wallStr);
+                wallOk = false;
+            }
+        }
+        if (on == null || recovery == null || minHits < 0 || !wallOk) return false;
+        gfitOn = on;
+        gfitRecovery = recovery;
+        gfitMinHits = minHits;
+        gfitWallUm = wallUm;
+        if (gfitOn) this.registerOutputBank("AHDC::gtrack");
+        return true;
+    }
+
+    /** Parse a "true"/"false" YAML switch; absent keeps the default, anything else is an error. */
+    private static Boolean readSwitch(Function<String, String> config, String key, boolean def) {
+        String v = config.apply(key);
+        if (v == null) return def;
+        if ("true".equals(v)) return Boolean.TRUE;
+        if ("false".equals(v)) return Boolean.FALSE;
+        LOGGER.severe("Invalid option parsed for ALERT " + key + ": " + v);
+        return null;
+    }
+
+    /** Parse a non-negative integer YAML key; absent is 0 (off), anything else is an error (-1). */
+    private static int readCount(Function<String, String> config, String key) {
+        String v = config.apply(key);
+        if (v == null) return 0;
+        try {
+            int n = Integer.parseInt(v.trim());
+            if (n >= 0) return n;
+        } catch (NumberFormatException ignored) {
+            // reported below
+        }
+        LOGGER.severe("Invalid option parsed for ALERT " + key + ": " + v);
+        return -1;
+    }
+
     public void setB(double B) {
         this.b = B;
     }
@@ -172,6 +264,8 @@ public class ALERTEngine extends ReconstructionEngine {
     public boolean init() {
         AlertTier1.configure(this.getEngineConfigString(AlertTier1.YAML_KEY));
 
+        if (!readGfitConfig()) return false;
+
         rbc = new RecoBankWriter();
 
         modelPrePID = new ModelPrePID();
@@ -179,6 +273,11 @@ public class ALERTEngine extends ReconstructionEngine {
 
         Map<String, Integer> tableMap = new HashMap<>();
         tableMap.put("/calibration/alert/ahdc/gains", 3);
+        if (gfitOn) {
+            boolean tier1 = AlertTier1.on();
+            gfit = new GFitEngineAdapter(gfitRecovery, tier1, tier1 ? GFitConfig.Regime.AUTO : GFitConfig.Regime.HIGH, gfitMinHits, gfitWallUm);
+            tableMap.putAll(gfit.requiredTables());
+        }
         if (AlertTier1.on()) {
             tableMap.put(BEAM_TABLE, 3);
             tableMap.put(BEAM_OFFSET_TABLE, 3);
@@ -838,6 +937,11 @@ public class ALERTEngine extends ReconstructionEngine {
         org.jlab.rec.ahdc.Banks.RecoBankWriter ahdc_writer = new org.jlab.rec.ahdc.Banks.RecoBankWriter();
         DataBank recoKFTracksBank   = ahdc_writer.fillAHDCKFTrackBank(event, AHDC_tracks);
         event.appendBank(recoKFTracksBank);
+        if (gfit != null) {
+            // Global track fit of every KF track on its hits after the second pass, alongside the KF: AHDC::gtrack
+            gfit.process(event, newRun, AHDC, (r, table) -> this.getConstantsManager().getConstants(r, table),
+                    AHDC_tracks, recoKFTracksBank, trackBank, runBank, IsMC);
+        }
         /// Update the AHDC::hits bank : fill the residuals
         event.removeBank("AHDC::hits");
         ArrayList<Hit> AHDC_hits = new ArrayList<>();
