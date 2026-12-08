@@ -91,6 +91,7 @@ public class EventMerger {
     private double ahdcTotRollPower = 2.5;
     private double ahdcScJitterBaseNs = 0.0;
     private double ahdcScJitterLayerSlopeNs = 0.0;
+    private double ahdcScJitterInnerNs = 0.0;
     private double ahdcScDelayBaseNs = 0.0;
     private double ahdcHcZsThr = 0.0;
     private double ahdcHcZsSig = 12.0;
@@ -413,6 +414,7 @@ public class EventMerger {
     public void setAhdcTotRollPower(double power) { this.ahdcTotRollPower = power; }
     public void setAhdcScJitterBaseNs(double baseNs) { this.ahdcScJitterBaseNs = baseNs; }
     public void setAhdcScJitterLayerSlopeNs(double slopeNs) { this.ahdcScJitterLayerSlopeNs = slopeNs; }
+    public void setAhdcScJitterInnerNs(double innerNs) { this.ahdcScJitterInnerNs = innerNs; }
     public void setAhdcScDelayBaseNs(double delayNs) { this.ahdcScDelayBaseNs = delayNs; }
     public void setAhdcHcZsThr(double thr) { this.ahdcHcZsThr = thr; }
     public void setAhdcHcZsSig(double sig) { this.ahdcHcZsSig = sig; }
@@ -630,6 +632,7 @@ public class EventMerger {
         merger.setAhdcTotRollPower(ahdcTotRollPower);
         merger.setAhdcScJitterBaseNs(ahdcScJitterBaseNs);
         merger.setAhdcScJitterLayerSlopeNs(ahdcScJitterLayerSlopeNs);
+        merger.setAhdcScJitterInnerNs(ahdcScJitterInnerNs);
         merger.setAhdcScDelayBaseNs(ahdcScDelayBaseNs);
         merger.setAhdcHcZsThr(ahdcHcZsThr);
         merger.setAhdcHcZsSig(ahdcHcZsSig);
@@ -755,6 +758,7 @@ public class EventMerger {
         parser.addOption("-ahdcTotRollPower","2.5", "AHDC ToT compression amplitude roll-off power");
         parser.addOption("-ahdcScJitterBaseNs",       "0", "AHDC space-charge sub-sample jitter base sigma in ns");
         parser.addOption("-ahdcScJitterLayerSlopeNs", "0", "AHDC space-charge sub-sample jitter layer slope sigma in ns");
+        parser.addOption("-ahdcScJitterInnerNs",      "0", "AHDC space-charge sub-sample jitter extra L11 sigma in ns");
         parser.addOption("-ahdcScDelayBaseNs",        "0", "AHDC space-charge positive drift delay in ns at hcAlpha=1");
         parser.addOption("-ahdcHcZsThr",     "0",   "AHDC HC zero-suppression excess threshold in ADC at hcAlpha=1 (0 disables)");
         parser.addOption("-ahdcHcZsSig",     "12.0","AHDC HC zero-suppression threshold noise sigma in ADC");
@@ -799,6 +803,7 @@ public class EventMerger {
             double  totRollPow  = parser.getOption("-ahdcTotRollPower").doubleValue();
             double  scJitBase   = parser.getOption("-ahdcScJitterBaseNs").doubleValue();
             double  scJitSlope  = parser.getOption("-ahdcScJitterLayerSlopeNs").doubleValue();
+            double  scJitInner  = parser.getOption("-ahdcScJitterInnerNs").doubleValue();
             double  scDelayBase = parser.getOption("-ahdcScDelayBaseNs").doubleValue();
             double  hcZsThr     = parser.getOption("-ahdcHcZsThr").doubleValue();
             double  hcZsSig     = parser.getOption("-ahdcHcZsSig").doubleValue();
@@ -847,6 +852,7 @@ public class EventMerger {
             merger.setAhdcTotRollPower(totRollPow);
             merger.setAhdcScJitterBaseNs(scJitBase);
             merger.setAhdcScJitterLayerSlopeNs(scJitSlope);
+            merger.setAhdcScJitterInnerNs(scJitInner);
             merger.setAhdcScDelayBaseNs(scDelayBase);
             merger.setAhdcHcZsThr(hcZsThr);
             merger.setAhdcHcZsSig(hcZsSig);

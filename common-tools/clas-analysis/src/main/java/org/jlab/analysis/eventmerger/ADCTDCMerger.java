@@ -66,6 +66,7 @@ public class ADCTDCMerger {
     private double ahdcTotRollPower = 2.5;
     private double ahdcScJitterBaseNs = 0.0;
     private double ahdcScJitterLayerSlopeNs = 0.0;
+    private double ahdcScJitterInnerNs = 0.0;
     private double ahdcScDelayBaseNs = 0.0;
     private double ahdcHcZsThr = 0.0;
     private double ahdcHcZsSig = 12.0;
@@ -233,6 +234,10 @@ public class ADCTDCMerger {
 
     public void setAhdcScJitterLayerSlopeNs(double slopeNs) {
         this.ahdcScJitterLayerSlopeNs = slopeNs;
+    }
+
+    public void setAhdcScJitterInnerNs(double innerNs) {
+        this.ahdcScJitterInnerNs = innerNs;
     }
 
     public void setAhdcScDelayBaseNs(double delayNs) {
@@ -834,6 +839,7 @@ public class ADCTDCMerger {
         if (layerIdx >= 0) {
             double delayNs = hcAlpha * this.ahdcScDelayBaseNs;
             double sigmaNs = hcAlpha * (this.ahdcScJitterBaseNs + this.ahdcScJitterLayerSlopeNs * (layerIdx / 7.0));
+            if (layerIdx == 0) sigmaNs += hcAlpha * this.ahdcScJitterInnerNs;
             if (sigmaNs > 0.0 || delayNs != 0.0) {
                 double jitterNs = (sigmaNs > 0.0) ? Math.max(-3.0 * sigmaNs, Math.min(3.0 * sigmaNs, this.rng.nextGaussian() * sigmaNs)) : 0.0;
                 double dtNs = delayNs + jitterNs;

@@ -1238,4 +1238,96 @@ public class AlertMergerTest {
         assertEquals(1, m.getWFMergeLog().bgRows);
         assertEquals(1, m.getWFMergeLog().summedRows);
     }
+
+    /** Slice 2 Unit 2C: ahdcScJitterInnerNs is gated by hcAlpha == 0 and widens L11 only at hcAlpha == 1.0 */
+    @Test
+    public void testAhdcScJitterInnerNsL11AndHcAlphaGate() {
+        int[] layers = ADCTDCMerger.AHDC_LAYER_CODES;
+        int[][] chans = new int[layers.length][];
+        long[] ts = new long[layers.length];
+        int[] times = new int[layers.length];
+        int[][] samples = new int[layers.length][];
+        for (int r = 0; r < layers.length; r++) {
+            chans[r] = new int[]{1, layers[r], r + 1, 0};
+            ts[r] = 0L;
+            times[r] = 10;
+            samples[r] = dreamPulse(261, 400.0, 6.0, 4.0, 26);
+        }
+
+        // (a) hcAlpha == 0.0: ahdcScJitterInnerNs = 15.0 produces bit-identical AHDC::wf and MC::True vs 0.0
+        DataEvent[] gatedEv = new DataEvent[2];
+        for (int k = 0; k < 2; k++) {
+            DataEvent mc = newEvent();
+            appendWF(mc, chans, ts, times, samples);
+            DataBank mct = mc.createBank("MC::True", layers.length);
+            for (int r = 0; r < layers.length; r++) {
+                mct.setByte("detector", r, (byte) 25);
+                mct.setInt("hitn", r, r + 1);
+                mct.setInt("pid", r, 2212);
+            }
+            mc.appendBank(mct);
+
+            EventMerger m = merger(false, true, "AHDC");
+            m.setSeed(20261207L);
+            m.setAhdcOccRef(0.125);
+            m.setAhdcOcc300(0.242);
+            m.setAhdcOccOverride(0.107);
+            m.setAhdcScJitterInnerNs(k == 0 ? 0.0 : 15.0);
+            m.mergeEvents(mc, Collections.singletonList(newEvent()));
+            gatedEv[k] = mc;
+        }
+        assertSameBank(gatedEv[0].getBank("AHDC::wf"), gatedEv[1].getBank("AHDC::wf"));
+        assertSameBank(gatedEv[0].getBank("MC::True"), gatedEv[1].getBank("MC::True"));
+
+        // (b) hcAlpha == 1.0 with ahdcScJitterBaseNs == 0, slope == 0, ahdcScJitterInnerNs > 0:
+        // L11 (layerIdx == 0) timing widens significantly while L21..L51 (layerIdx > 0) stay nominal
+        ModeAHDC mode = new ModeAHDC();
+        short[] refShort = new short[NS];
+        for (int i = 0; i < NS; i++) refShort[i] = (short) samples[0][i];
+        float tLeadNom = mode.extract(null, 0, 0L, 10L, refShort).get(0).leadingEdgeTime;
+
+        EventMerger mHc = merger(false, true, "AHDC");
+        mHc.setSeed(20261207L);
+        mHc.setAhdcOccRef(0.125);
+        mHc.setAhdcOcc300(0.242);
+        mHc.setAhdcOccOverride(0.242);
+        mHc.setAhdcScJitterBaseNs(0.0);
+        mHc.setAhdcScJitterLayerSlopeNs(0.0);
+        mHc.setAhdcScJitterInnerNs(12.0);
+
+        int nTrials = 80;
+        double[] l11Times = new double[nTrials];
+        double sumL11 = 0.0;
+        for (int ev = 0; ev < nTrials; ev++) {
+            DataEvent mc = newEvent();
+            appendWF(mc, chans, ts, times, samples);
+            mHc.mergeEvents(mc, Collections.singletonList(newEvent()));
+            DataBank outWf = mc.getBank("AHDC::wf");
+            assertEquals(layers.length, outWf.rows());
+
+            for (int r = 0; r < layers.length; r++) {
+                short[] outS = new short[NS];
+                for (int i = 0; i < NS; i++) outS[i] = outWf.getShort("s" + (i + 1), r);
+                if (r == 0) {
+                    assertEquals(11, outWf.getByte("layer", r));
+                    float tLead = mode.extract(null, 0, 0L, 10L, outS).get(0).leadingEdgeTime;
+                    l11Times[ev] = tLead;
+                    sumL11 += tLead;
+                } else {
+                    for (int i = 0; i < NS; i++) {
+                        assertEquals("L" + layers[r] + " should have zero extra broadening at trial " + ev,
+                                     samples[r][i], outS[i]);
+                    }
+                    float tLead = mode.extract(null, 0, 0L, 10L, outS).get(0).leadingEdgeTime;
+                    assertEquals("L" + layers[r] + " leadingEdgeTime shifted", tLeadNom, tLead, 0.0f);
+                }
+            }
+        }
+        double meanL11 = sumL11 / nTrials;
+        double varL11 = 0.0;
+        for (double t : l11Times) varL11 += (t - meanL11) * (t - meanL11);
+        double stdL11 = Math.sqrt(varL11 / (nTrials - 1));
+        assertTrue("Expected L11 leadingEdgeTime std > 5.0 ns for ahdcScJitterInnerNs=12.0, got " + stdL11,
+                   stdL11 > 5.0);
+    }
 }
