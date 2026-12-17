@@ -60,6 +60,10 @@ public class ATOFEngine extends ReconstructionEngine {
     private IndexedTable atofTimeWalkTable;
     private IndexedTable atofAttenuationLengthTable;
     private IndexedTable atofTimeOffsetsTable;
+    private IndexedTable atofStatusTable;
+    private int loadedStatusRun = Integer.MIN_VALUE;
+    private boolean loadedStatusApply = true;
+    private String loadedStatusVar = null;
 
     @Override
     public boolean processDataEventUser(DataEvent event) {
@@ -97,8 +101,24 @@ public class ATOFEngine extends ReconstructionEngine {
         }
 
         //Hit finder init
+        boolean statusApply = org.jlab.service.ahdc.AHDCEngine.isStatusApplyEnabled();
+        String statusVar = org.jlab.service.ahdc.AHDCEngine.resolveVariation(this);
+        int effStatusRun = org.jlab.service.ahdc.AHDCEngine.resolveStatusRun(this, newRun);
+        if (!statusApply) {
+            atofStatusTable = null;
+            loadedStatusRun = Integer.MIN_VALUE;
+            loadedStatusApply = false;
+            loadedStatusVar = statusVar;
+        } else if (effStatusRun > 0 && (effStatusRun != loadedStatusRun || !loadedStatusApply || !java.util.Objects.equals(statusVar, loadedStatusVar))) {
+            atofStatusTable = org.jlab.service.ahdc.AHDCEngine.loadOptionalStatusTable(
+                    "/calibration/alert/atof/status", 4, effStatusRun, statusVar);
+            loadedStatusRun = effStatusRun;
+            loadedStatusApply = true;
+            loadedStatusVar = statusVar;
+        }
+
         HitFinder hitfinder = new HitFinder();
-        hitfinder.findHits(event, ATOF, startTime, atofTimeOffsetsTable, atofEffectiveVelocityTable, Run);
+        hitfinder.findHits(event, ATOF, startTime, atofTimeOffsetsTable, atofEffectiveVelocityTable, Run, atofStatusTable);
         ArrayList<ATOFHit> WedgeHits = hitfinder.getWedgeHits();
         ArrayList<BarHit> BarHits = hitfinder.getBarHits();
         //Exit if hit lists are empty
