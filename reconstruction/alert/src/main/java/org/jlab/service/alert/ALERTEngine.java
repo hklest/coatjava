@@ -14,6 +14,7 @@ import java.util.Map;
 
 import org.jlab.clas.reco.ReconstructionEngine;
 import org.jlab.clas.swimtools.Swim;
+import org.jlab.detector.calib.utils.ConstantsManager;
 import org.jlab.detector.calib.utils.DatabaseConstantProvider;
 import org.jlab.utils.groups.IndexedTable;
 import org.jlab.geom.detector.alert.ATOF.AlertTOFDetector;
@@ -55,6 +56,7 @@ import org.apache.commons.math3.linear.RealMatrix;
 import org.jlab.clas.pdg.PDGDatabase;
 import org.jlab.clas.pdg.PDGParticle;
 import java.util.List;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 
 
@@ -126,6 +128,14 @@ public class ALERTEngine extends ReconstructionEngine {
     // AHDC calibration table (refreshed on run change)
     private IndexedTable ahdcAdcGainsTable;
 
+    // Optional CCDB /geometry/alert/frame_offset vz_shift cache (mm)
+    private volatile Double ccdbFrameOffsetMm = null;
+    private volatile int ccdbFrameOffsetRun = Integer.MIN_VALUE;
+
+    Double getCcdbFrameOffsetMm() {
+        return ccdbFrameOffsetMm;
+    }
+
     public void setB(double B) {
         this.b = B;
     }
@@ -147,6 +157,45 @@ public class ALERTEngine extends ReconstructionEngine {
         cp.loadTable("/geometry/alert/ahdc/wire_alignment");
         ATOF = (new AlertTOFFactory()).createDetectorCLAS(cp);
         AHDC = (new AlertDCFactory()).createDetectorCLAS(cp);
+        loadAlertFrameOffset(run);
+    }
+
+    /**
+     * Loads the optional CCDB {@code /geometry/alert/frame_offset} table for {@code run}.
+     * Absent tables fall back silently to hardcoded torus defaults via {@link #resolveFrameOffsetMm}.
+     */
+    void loadAlertFrameOffset(int run) {
+        ccdbFrameOffsetMm = null;
+        ccdbFrameOffsetRun = run;
+        if ("false".equals(System.getProperty("ahdc.kf.frame.ccdb", "true"))) {
+            return;
+        }
+        ConstantsManager cm = getConstantsManager();
+        String variation = (cm != null && cm.getVariation() != null && !cm.getVariation().isBlank())
+                ? cm.getVariation().trim()
+                : "default";
+        DatabaseConstantProvider cp = null;
+        try {
+            cp = new DatabaseConstantProvider(run, variation);
+            IndexedTable table = cp.readTable("/geometry/alert/frame_offset", 3);
+            if (table != null && table.hasEntry(0, 0, 0)) {
+                double shift = Double.NaN;
+                if (table.getEntryMap().containsKey("dz")) {
+                    shift = table.getDoubleValue("dz", 0, 0, 0);
+                } else if (table.getEntryMap().containsKey("vz_shift")) {
+                    shift = table.getDoubleValue("vz_shift", 0, 0, 0);
+                }
+                if (Double.isFinite(shift)) {
+                    ccdbFrameOffsetMm = shift;
+                }
+            }
+        } catch (Exception e) {
+            LOGGER.log(Level.FINE, "Optional CCDB table /geometry/alert/frame_offset unavailable for run " + run, e);
+        } finally {
+            if (cp != null) {
+                cp.disconnect();
+            }
+        }
     }
 
     /** 
@@ -217,6 +266,9 @@ public class ALERTEngine extends ReconstructionEngine {
         if (run.get() == 0 || (run.get() != 0 && run.get() != newRun)) {
             run.set(newRun);
             ahdcAdcGainsTable = this.getConstantsManager().getConstants(newRun, "/calibration/alert/ahdc/gains");
+            if (ccdbFrameOffsetRun != newRun) {
+                loadAlertFrameOffset(newRun);
+            }
         }
 
         // ===========================================================================
@@ -523,7 +575,7 @@ public class ALERTEngine extends ReconstructionEngine {
         double torus = runBank.getFloat("torus", 0);
         // inbending  --> torus -1 --> 10.6 GeV run
         // outbending --> torus +1 --> 2.24 GeV run
-        double vz_shift = (torus > 0) ? -67 : -36 ;
+        double vz_shift = resolveFrameOffsetMm(torus, ccdbFrameOffsetMm);
         // atof vz shift with respect to the AHDC
         double atof_alignement = 0;
 
@@ -883,6 +935,34 @@ public class ALERTEngine extends ReconstructionEngine {
             hits.add(new AtofHitStub(sector, layer, component, x, y));
         }
         return hits;
+    }
+
+    static double resolveFrameOffsetMm(double torus, Double ccdbOffsetMm) {
+        double override = parseFiniteDoubleProperty("ahdc.kf.frameoffset", Double.NaN);
+        if (Double.isFinite(override)) {
+            return override;
+        }
+        if (!"false".equals(System.getProperty("ahdc.kf.frame.ccdb", "true"))
+                && ccdbOffsetMm != null
+                && Double.isFinite(ccdbOffsetMm)) {
+            return ccdbOffsetMm;
+        }
+        return (torus > 0) ? -67.0 : -36.0;
+    }
+
+    private static double parseFiniteDoubleProperty(String key, double defaultValue) {
+        String prop = System.getProperty(key);
+        if (prop != null && !prop.isBlank()) {
+            try {
+                double val = Double.parseDouble(prop.trim());
+                if (Double.isFinite(val)) {
+                    return val;
+                }
+            } catch (NumberFormatException ignored) {
+                // ignore invalid system property and fall back to default
+            }
+        }
+        return defaultValue;
     }
 
     /**
