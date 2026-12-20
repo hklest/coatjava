@@ -55,6 +55,7 @@ import org.apache.commons.math3.linear.RealMatrix;
 import org.jlab.clas.pdg.PDGDatabase;
 import org.jlab.clas.pdg.PDGParticle;
 import java.util.List;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 
 
@@ -126,6 +127,10 @@ public class ALERTEngine extends ReconstructionEngine {
     // AHDC calibration table (refreshed on run change)
     private IndexedTable ahdcAdcGainsTable;
 
+    // Optional CCDB /geometry/alert/alignment deltaZ (mm), null if the table has no entry
+    private volatile Double ccdbDeltaZMm = null;
+    private String timeStamp = "";
+
     public void setB(double B) {
         this.b = B;
     }
@@ -147,6 +152,35 @@ public class ALERTEngine extends ReconstructionEngine {
         cp.loadTable("/geometry/alert/ahdc/wire_alignment");
         ATOF = (new AlertTOFFactory()).createDetectorCLAS(cp);
         AHDC = (new AlertDCFactory()).createDetectorCLAS(cp);
+        ccdbDeltaZMm = readAlignmentDeltaZMm(run);
+        LOGGER.info(ccdbDeltaZMm != null
+                ? "ALERT /geometry/alert/alignment deltaZ=" + ccdbDeltaZMm + " mm, run " + run
+                : "ALERT /geometry/alert/alignment not found, torus default deltaZ (-67 mm torus>0, -36 mm otherwise), run " + run);
+    }
+
+    @Override
+    public void setTimeStamp(String timestamp) {
+        super.setTimeStamp(timestamp);
+        this.timeStamp = timestamp;
+    }
+
+    /**
+     * Reads deltaZ of the optional CCDB {@code /geometry/alert/alignment} table for {@code run}.
+     * An absent table or entry leaves the offset null, i.e. the torus-based defaults apply.
+     */
+    private Double readAlignmentDeltaZMm(int run) {
+        DatabaseConstantProvider fp = null;
+        try {
+            fp = new DatabaseConstantProvider(run, getConstantsManager().getVariation(), timeStamp);
+            return alignmentDeltaZFromTable(fp.readTable("/geometry/alert/alignment", 3));
+        } catch (Exception e) {
+            LOGGER.log(Level.FINE, "Optional CCDB table /geometry/alert/alignment unavailable for run " + run, e);
+            return null;
+        } finally {
+            if (fp != null) {
+                fp.disconnect();
+            }
+        }
     }
 
     /** 
@@ -523,7 +557,10 @@ public class ALERTEngine extends ReconstructionEngine {
         double torus = runBank.getFloat("torus", 0);
         // inbending  --> torus -1 --> 10.6 GeV run
         // outbending --> torus +1 --> 2.24 GeV run
-        double vz_shift = (torus > 0) ? -67 : -36 ;
+        // [mm] lab z of the AHDC frame origin (lab z = AHDC z + vz_shift), so vz_constraint = vz_electron - vz_shift.
+        // It is the effective offset for the forward-vertex calibration in use: /geometry/alert/alignment deltaZ
+        // (per run range) when present, otherwise the empirical torus-based values -67 mm (torus>0) / -36 mm.
+        double vz_shift = resolveVzShiftMm(torus, ccdbDeltaZMm);
         // atof vz shift with respect to the AHDC
         double atof_alignement = 0;
 
@@ -883,6 +920,18 @@ public class ALERTEngine extends ReconstructionEngine {
             hits.add(new AtofHitStub(sector, layer, component, x, y));
         }
         return hits;
+    }
+
+    static Double alignmentDeltaZFromTable(IndexedTable table) {
+        if (table == null || !table.hasEntry(0, 0, 0) || !table.getEntryMap().containsKey("deltaZ")) {
+            return null;
+        }
+        double deltaZ = table.getDoubleValue("deltaZ", 0, 0, 0);
+        return Double.isFinite(deltaZ) ? deltaZ : null;
+    }
+
+    static double resolveVzShiftMm(double torus, Double ccdbDeltaZMm) {
+        return (ccdbDeltaZMm != null) ? ccdbDeltaZMm : ((torus > 0) ? -67.0 : -36.0);
     }
 
     /**
