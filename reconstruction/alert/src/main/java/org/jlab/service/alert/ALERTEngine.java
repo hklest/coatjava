@@ -93,9 +93,10 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  *       # gfitMinHits: 5       # optional: fit only tracks with at least this many fit hits (only with gfit); absent = all tracks
  *       # gfitWallUm: 55       # optional: target wall [um] of the fit, a number in [0, 1000); absent = the default wall
  *       useBeamOffsetTable: "false"   # add the ALERT beam offset of CCDB to the beam position (only with hcTier1 or gfit)
+ *       kfWithoutAtof: "false"        # run the Kalman filter also for events without the bank ATOF::tdc
  * }</pre>
  *
- * The switches {@code gfit}, {@code gfitRecovery} and {@code useBeamOffsetTable} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
+ * The switches {@code gfit}, {@code gfitRecovery}, {@code useBeamOffsetTable} and {@code kfWithoutAtof} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
  * {@code gfitWallUm} a number in [0, 1000); any other value makes {@link #init()} fail. With {@code gfit} off the engine
  * output is unchanged and nothing of the fit is loaded. With it on, the fit runs after the second Kalman-filter pass and needs
  * the CCDB table /geometry/beam/position (plus /calibration/alert/ahdc/time_offsets and
@@ -118,6 +119,10 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  * index 0, 0, 0) is added to /geometry/beam/position, which gives the beam line in the AHDC frame, wherever this engine uses the
  * beam position: in the Kalman filter with {@code hcTier1} and in the global fit with {@code gfit}. No other detector reads the
  * table. Without it the offset is zero and a WARNING is logged at the run change. With the key off the table is not read.
+ *
+ * With {@code kfWithoutAtof: "true"} an event without the bank ATOF::tdc is treated like one with no ATOF hits: the Kalman filter
+ * (and the global fit with {@code gfit}) runs on the AHDC hits alone. With the key off such an event stops after track finding and
+ * has no AHDC::kftrack. Events with ATOF::tdc do not depend on the key.
  *
  * @author  Whit Armstrong
  * @author  Noemie Pilleux
@@ -192,6 +197,9 @@ public class ALERTEngine extends ReconstructionEngine {
     /** add the ALERT beam offset table to the beam position (YAML useBeamOffsetTable). */
     private boolean beamOffsetOn = false;
 
+    /** run the Kalman filter also for events without ATOF::tdc (YAML kfWithoutAtof). */
+    private boolean kfWithoutAtof = false;
+
     /** global track fit, constructed in init() only when gfit is on. */
     private GFitEngineAdapter gfit;
 
@@ -235,13 +243,16 @@ public class ALERTEngine extends ReconstructionEngine {
     }
 
     boolean isBeamOffsetOn() { return beamOffsetOn; }
+    boolean isKfWithoutAtof() { return kfWithoutAtof; }
+    /** true if the event goes on to the Kalman filter after track finding: with ATOF::tdc always, without it only with kfWithoutAtof. */
+    boolean runsFits(DataEvent event) { return kfWithoutAtof || event.hasBank("ATOF::tdc"); }
     boolean isGfitOn() { return gfitOn; }
     boolean isGfitRecovery() { return gfitRecovery; }
     int getGfitMinHits() { return gfitMinHits; }
     double getGfitWallUm() { return gfitWallUm; }
 
     /**
-     * Read the gfit* and useBeamOffsetTable YAML keys and register AHDC::gtrack when gfit is on.
+     * Read the gfit*, useBeamOffsetTable and kfWithoutAtof YAML keys and register AHDC::gtrack when gfit is on.
      * @return false if a switch holds anything other than "true" or "false", gfitMinHits is not a non-negative
      *         integer or gfitWallUm not a number in [0, 1000)
      */
@@ -253,6 +264,7 @@ public class ALERTEngine extends ReconstructionEngine {
         Boolean on = readSwitch(config, "gfit", false);
         Boolean recovery = readSwitch(config, "gfitRecovery", true);
         Boolean beamOffset = readSwitch(config, "useBeamOffsetTable", false);
+        Boolean noAtof = readSwitch(config, "kfWithoutAtof", false);
         int minHits = readCount(config, "gfitMinHits");
         String wallStr = config.apply("gfitWallUm");
         double wallUm = Double.NaN;
@@ -268,10 +280,11 @@ public class ALERTEngine extends ReconstructionEngine {
                 wallOk = false;
             }
         }
-        if (on == null || recovery == null || beamOffset == null || minHits < 0 || !wallOk) return false;
+        if (on == null || recovery == null || beamOffset == null || noAtof == null || minHits < 0 || !wallOk) return false;
         gfitOn = on;
         gfitRecovery = recovery;
         beamOffsetOn = beamOffset;
+        kfWithoutAtof = noAtof;
         gfitMinHits = minHits;
         gfitWallUm = wallUm;
         if (gfitOn) this.registerOutputBank("AHDC::gtrack");
@@ -541,11 +554,9 @@ public class ALERTEngine extends ReconstructionEngine {
         }
         // ===========================================================================
 
-        // ATOF-dependent processing follows. Bail out for events without ATOF::tdc
-        // so the AHDC track-finding output above stands on its own (matches the
-        // pre-refactor flow where AHDCEngine ran independently of ATOF presence).
-        if (!event.hasBank("ATOF::tdc"))
-            return false;
+        // Projection, ATOF matching and the fits follow. Events without ATOF::tdc stop here, with the
+        // track-finding output above, unless kfWithoutAtof is on: they then go on without ATOF hits.
+        if (!runsFits(event)) return false;
 
         //Do we need to read the event vx,vy,vz?
         //If not, this part can be moved in the initialization of the engine.

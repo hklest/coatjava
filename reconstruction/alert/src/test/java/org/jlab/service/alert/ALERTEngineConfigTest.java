@@ -47,7 +47,7 @@ public class ALERTEngineConfigTest {
 
     @Test
     public void gfitBadValue() {
-        for (String key : new String[] {"gfit", "gfitRecovery", "useBeamOffsetTable"}) {
+        for (String key : new String[] {"gfit", "gfitRecovery", "useBeamOffsetTable", "kfWithoutAtof"}) {
             Map<String, String> config = new HashMap<>();
             config.put(key, "maybe");
             boolean[] ok = new boolean[1];
@@ -64,6 +64,32 @@ public class ALERTEngineConfigTest {
         assertFalse(configured(Map.of("useBeamOffsetTable", "false"), ok).isBeamOffsetOn());
         assertTrue(configured(Map.of("useBeamOffsetTable", "true"), ok).isBeamOffsetOn());
         assertTrue(ok[0]);
+    }
+
+    @Test
+    public void kfWithoutAtofIsOptIn() {
+        boolean[] ok = new boolean[1];
+        assertFalse(configured(new HashMap<>(), ok).isKfWithoutAtof());
+        assertTrue(ok[0]);
+        assertFalse(configured(Map.of("kfWithoutAtof", "false"), ok).isKfWithoutAtof());
+        assertTrue(configured(Map.of("kfWithoutAtof", "true"), ok).isKfWithoutAtof());
+        assertTrue(ok[0]);
+    }
+
+    /** An event without ATOF::tdc reaches the Kalman filter only with kfWithoutAtof, an event with the bank always. */
+    @Test
+    public void eventsWithoutAtofReachTheFitsOnlyWithTheKey() {
+        boolean[] ok = new boolean[1];
+        DataEvent withTdc = testEvent();
+        withTdc.appendBank(withTdc.createBank("ATOF::tdc", 1));
+        DataEvent noTdc = testEvent();
+        assertFalse(noTdc.hasBank("ATOF::tdc"));
+        ALERTEngine off = configured(new HashMap<>(), ok);
+        ALERTEngine on = configured(Map.of("kfWithoutAtof", "true"), ok);
+        assertFalse(off.runsFits(noTdc));
+        assertTrue(on.runsFits(noTdc));
+        assertTrue(off.runsFits(withTdc));
+        assertTrue(on.runsFits(withTdc));
     }
 
     @Test
@@ -156,10 +182,16 @@ public class ALERTEngineConfigTest {
         assertEquals(Integer.valueOf(GFitConstants.DEPTH), without.get("/geometry/beam/position"));
     }
 
-    private static DataEvent allBanks() {
+    /** an event without banks. */
+    private static DataEvent testEvent() {
         if (System.getProperty("CLAS12DIR") == null) System.setProperty("CLAS12DIR", "../../");
         org.jlab.io.hipo.HipoDataEvent ev = org.jlab.analysis.physics.TestEvent.get(org.jlab.detector.base.DetectorType.ATOF);
         ev.removeBanks(ev.getBankList());
+        return ev;
+    }
+
+    private static DataEvent allBanks() {
+        DataEvent ev = testEvent();
         ev.appendBank(ev.createBank("AHDC::gtrack", 1));
         return ev;
     }
