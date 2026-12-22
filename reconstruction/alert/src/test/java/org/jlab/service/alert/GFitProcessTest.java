@@ -20,6 +20,7 @@ import org.jlab.rec.ahdc.GlobalFit.FieldGrid;
 import org.jlab.rec.ahdc.GlobalFit.GFitConfig;
 import org.jlab.rec.ahdc.GlobalFit.GFitEvent;
 import org.jlab.rec.ahdc.GlobalFit.HelixModel;
+import org.jlab.rec.ahdc.GlobalFit.Species;
 import org.jlab.rec.ahdc.Hit.Hit;
 import org.jlab.rec.ahdc.Hit.HitReader;
 import org.jlab.rec.alert.AlertTier1;
@@ -136,15 +137,41 @@ public class GFitProcessTest {
         GFitEngineAdapter a = new GFitEngineAdapter(true, GFitConfig.Regime.HIGH, 0, Double.NaN) {
             @Override
             FieldGrid field(double shift) {
-                int n = FIELD_NR * FIELD_NZ;
-                double[] b = new double[n];
-                java.util.Arrays.fill(b, bz);
-                return FieldGrid.fromArrays(FIELD_STEP, FIELD_STEP, FIELD_ZMIN, shift, FIELD_NR, FIELD_NZ, new double[n], b);
+                return uniform(bz, shift);
             }
         };
         a.process(ev, 1, det, (run, name) -> ccdb.get(name), List.of(t), kf, null, vzShift, mc, status);
         assertTrue(ev.hasBank("AHDC::gtrack"));
         return ev.getBank("AHDC::gtrack");
+    }
+
+    private static FieldGrid uniform(double bz, double shift) {
+        int n = GFitEngineAdapter.FIELD_NR * GFitEngineAdapter.FIELD_NZ;
+        double[] b = new double[n];
+        java.util.Arrays.fill(b, bz);
+        return FieldGrid.fromArrays(GFitEngineAdapter.FIELD_STEP, GFitEngineAdapter.FIELD_STEP, GFitEngineAdapter.FIELD_ZMIN, shift, GFitEngineAdapter.FIELD_NR, GFitEngineAdapter.FIELD_NZ, new double[n], b);
+    }
+
+    /** the ladder gates reach the high- and low-rate fit configurations of a run, the refit cap its species stage. */
+    @Test
+    public void fitLimitsReachTheRun() throws ReflectiveOperationException {
+        AlertTier1.set(true);
+        setUpTrack(-5);
+        GFitEngineAdapter a = new GFitEngineAdapter(true, GFitConfig.Regime.AUTO, 0, Double.NaN, false, false, Species.P, true, true, 7, 2) {
+            @Override
+            FieldGrid field(double shift) {
+                return uniform(-5, shift);
+            }
+        };
+        a.process(event(true, -2000, 0), 1, det, (run, name) -> ccdb.get(name), List.of(), null, null, 0, true, null);
+        java.lang.reflect.Field f = GFitEngineAdapter.class.getDeclaredField("ctx");
+        f.setAccessible(true);
+        GFitEngineAdapter.RunContext ctx = (GFitEngineAdapter.RunContext) f.get(a);
+        for (GFitEngineAdapter.Fits fits : new GFitEngineAdapter.Fits[] {ctx.fits, ctx.fitsLow}) {
+            assertTrue(fits.cfg.ladderStuckOnly());
+            assertEquals(7, fits.cfg.ladderMaxHits());
+            assertEquals(2, fits.species.maxRefits);
+        }
     }
 
     private static double p(DataBank g) {

@@ -34,6 +34,9 @@ public final class GFitConfig {
 	private Species species = Species.P;
 	/** true once {@link #withSpecies} was called (key gfitSpecies on), also for the proton. */
 	private boolean speciesOn = false;
+	/** gates of the four-start ladder (YAML gfitLadderStuckOnly, gfitLadderMaxHits); off (false, 0): the ladder runs for every start. */
+	private boolean ladderStuckOnly = false;
+	private int ladderMaxHits = 0;
 	/** override of wallUm(); null = default. */
 	private Double wallUmOverride = null;
 	private boolean zOn = true, atofOn = true;
@@ -67,6 +70,7 @@ public final class GFitConfig {
 		c.boxEdge = boxEdge; c.boxEps = boxEps; c.dboxClip = dboxClip; c.delta = delta; c.wMin = wMin;
 		c.fMs = fMs.clone(); c.tolCost = tolCost; c.tolStep = tolStep; c.b0Pscale = b0Pscale;
 		c.species = species; c.speciesOn = speciesOn;
+		c.ladderStuckOnly = ladderStuckOnly; c.ladderMaxHits = ladderMaxHits;
 		c.wallUmOverride = wallUmOverride;
 		c.zOn = zOn; c.atofOn = atofOn; c.maxit = maxit;
 		c.recTLo = recTLo; c.recTHi = recTHi; c.recTotMin = recTotMin; c.recAdcMin = recAdcMin; c.recWfMax = recWfMax;
@@ -194,6 +198,26 @@ public final class GFitConfig {
 		c.speciesOn = true;
 		return c;
 	}
+
+	/**
+	 * the three extra ladder starts only where they can matter (off by default): with {@code stuckOnly} only after a first fit of a
+	 * start that ended at its start (ln p within 1e-9 of the grid node or seed) or at a momentum bound (p_min or p above 2.99 GeV/c);
+	 * with {@code maxHits} &gt; 0 only for tracks with at most that many wire hits; both set: both conditions. The p_min clamp and bound
+	 * stay. No effect without {@link #speciesOn()}.
+	 */
+	public GFitConfig withLadderGate(boolean stuckOnly, int maxHits) {
+		if (maxHits < 0) throw new IllegalArgumentException("ladder max hits " + maxHits);
+		GFitConfig c = copy();
+		c.ladderStuckOnly = stuckOnly;
+		c.ladderMaxHits = maxHits;
+		return c;
+	}
+
+	/** ladder only after a first fit at its start or at a bound (see {@link #withLadderGate}). */
+	public boolean ladderStuckOnly() { return ladderStuckOnly; }
+
+	/** ladder only for tracks with at most this many wire hits, 0 = every track (see {@link #withLadderGate}). */
+	public int ladderMaxHits() { return ladderMaxHits; }
 
 	/**
 	 * Kapton wall of the propagation stack [um]: the value of {@link #withWallUm} when given, else

@@ -97,11 +97,16 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  *       # gfitMinHits: "5"     # optional: fit only tracks with at least this many fit hits (only with gfit); absent = all tracks
  *       # gfitWallUm: "55"     # optional: target wall [um] of the fit, a number in [0, 1000); absent = the default wall
  *       # gfitSpecies: "off"   # optional: particle hypothesis of the fit, off, a forced p | d | t | He3 | He4, or auto (only with gfit)
+ *       # gfitLadderStuckOnly: "false"   # optional: extra start-momentum fits only after a stuck first fit (only with gfitSpecies)
+ *       # gfitLadderMaxHits: "0"         # optional: extra start-momentum fits only up to this many wire hits (only with gfitSpecies); 0 = all
+ *       # gfitSpeciesMaxRefits: "0"      # optional: refit at most this many hypotheses besides p (only with gfitSpecies auto); 0 = no limit
  *       useBeamOffsetTable: "false"   # add the ALERT beam offset of CCDB to the beam position in data (only with hcTier1 or gfit)
  * }</pre>
  *
- * The switches {@code gfit}, {@code gfitRecovery}, {@code gfitTime}, {@code gfitDedx} and {@code useBeamOffsetTable} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
- * {@code gfitWallUm} a number in [0, 1000) and {@code gfitSpecies} only "off", "p", "d", "t", "He3", "He4" or "auto" (case-insensitive); any other value
+ * The switches {@code gfit}, {@code gfitRecovery}, {@code gfitTime}, {@code gfitDedx}, {@code useBeamOffsetTable} and
+ * {@code gfitLadderStuckOnly} accept only "true" or "false", {@code gfitMinHits}, {@code gfitLadderMaxHits} and
+ * {@code gfitSpeciesMaxRefits} a non-negative integer, {@code gfitWallUm} a number in [0, 1000) and {@code gfitSpecies} only
+ * "off", "p", "d", "t", "He3", "He4" or "auto" (case-insensitive); any other value
  * stops the engine. Quote every value: a number without quotes aborts the reading of the YAML configuration. With {@code gfit} off the engine
  * output is unchanged and nothing of the fit is loaded. With it on, the fit runs after the second Kalman-filter pass and needs
  * the CCDB table /geometry/beam/position (plus /calibration/alert/ahdc/time_offsets and
@@ -130,6 +135,12 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  * wall of the material stack is {@code gfitWallUm} when given, and otherwise 55 um instead of the 60 um of the fit with the key
  * off (also for "p"). {@code gfitTime} then uses the
  * flight time of that particle with constants calibrated on protons; {@code gfitDedx} still uses the proton model.
+ *
+ * Three keys, all off by default, limit the number of fits with {@code gfitSpecies}: {@code gfitLadderStuckOnly: "true"} runs the three
+ * extra start-momentum fits only after a first fit that ended at its start or at a momentum bound, {@code gfitLadderMaxHits: "N"} only
+ * for tracks with at most N wire hits (both: both conditions), and with {@code gfitSpecies: "auto"} {@code gfitSpeciesMaxRefits: "K"}
+ * refits at most K hypotheses other than p, those with the best proton-fit scores; the others are treated as pruned. Set without the
+ * species mode they do nothing and log a WARNING.
  *
  * With {@code gfitSpecies: "auto"} AHDC::gtrack is the proton fit (that of "p"). Every track is then scored with dE/dx and ATOF
  * wedge time-of-flight likelihoods of p, d, t, He3 and He4, the hypotheses within the score window of the best one (He4 not with a
@@ -266,6 +277,9 @@ public class ALERTEngine extends ReconstructionEngine {
     /** add the ALERT beam offset table to the beam position (YAML useBeamOffsetTable). */
     private boolean beamOffsetOn = false;
 
+    /** limits of the number of species-mode fits (YAML gfitLadderStuckOnly, gfitLadderMaxHits, gfitSpeciesMaxRefits); false / 0 = off. */
+    private boolean gfitLadderStuckOnly = false;
+    private int gfitLadderMaxHits = 0, gfitSpeciesMaxRefits = 0;
     /** global track fit, constructed in init() only when gfit is on. */
     private GFitEngineAdapter gfit;
 
@@ -327,6 +341,9 @@ public class ALERTEngine extends ReconstructionEngine {
     double getGfitWallUm() { return gfitWallUm; }
     Species getGfitSpecies() { return gfitSpecies; }
     boolean isGfitSpeciesAuto() { return gfitSpeciesAuto; }
+    boolean isGfitLadderStuckOnly() { return gfitLadderStuckOnly; }
+    int getGfitLadderMaxHits() { return gfitLadderMaxHits; }
+    int getGfitSpeciesMaxRefits() { return gfitSpeciesMaxRefits; }
 
     /**
      * Read the gfit* and useBeamOffsetTable YAML keys and register AHDC::gtrack when gfit is on.
@@ -363,7 +380,10 @@ public class ALERTEngine extends ReconstructionEngine {
         Species species = auto ? Species.P : Species.fromLabel(spStr);
         boolean speciesOk = spStr == null || "off".equalsIgnoreCase(spStr.trim()) || species != null;
         if (!speciesOk) LOGGER.severe("Invalid option parsed for ALERT gfitSpecies: " + spStr);
-        if (on == null || recovery == null || beamOffset == null || minHits < 0 || !wallOk || time == null || dedx == null || !speciesOk)
+        Boolean ladderStuck = readSwitch(config, "gfitLadderStuckOnly", false);
+        int ladderMax = readCount(config, "gfitLadderMaxHits"), maxRefits = readCount(config, "gfitSpeciesMaxRefits");
+        if (on == null || recovery == null || beamOffset == null || minHits < 0 || !wallOk || time == null || dedx == null || !speciesOk
+                || ladderStuck == null || ladderMax < 0 || maxRefits < 0)
             return false;
         gfitOn = on;
         gfitRecovery = recovery;
@@ -374,6 +394,9 @@ public class ALERTEngine extends ReconstructionEngine {
         gfitWallUm = wallUm;
         gfitSpecies = species;
         gfitSpeciesAuto = auto;
+        gfitLadderStuckOnly = ladderStuck;
+        gfitLadderMaxHits = ladderMax;
+        gfitSpeciesMaxRefits = maxRefits;
         if (gfitOn) this.registerOutputBank("AHDC::gtrack");
         if (gfitOn && auto) this.registerOutputBank("AHDC::gspecies", "AHDC::gparticle");
         return true;
@@ -449,7 +472,7 @@ public class ALERTEngine extends ReconstructionEngine {
         tableMap.put("/calibration/alert/ahdc/gains", 3);
         if (gfitOn) {
             gfit = new GFitEngineAdapter(gfitRecovery, AlertTier1.on() ? GFitConfig.Regime.AUTO : GFitConfig.Regime.HIGH, gfitMinHits, gfitWallUm,
-                    gfitTime, gfitDedx, gfitSpecies, gfitSpeciesAuto);
+                    gfitTime, gfitDedx, gfitSpecies, gfitSpeciesAuto, gfitLadderStuckOnly, gfitLadderMaxHits, gfitSpeciesMaxRefits);
             tableMap.putAll(gfit.officialTables());
         }
         if (!gfitOn && (gfitTime || gfitDedx)) {
@@ -457,6 +480,12 @@ public class ALERTEngine extends ReconstructionEngine {
         }
         if (!gfitOn && gfitSpecies != null) {
             LOGGER.warning("ALERT gfitSpecies has no effect without gfit");
+        }
+        if ((gfitLadderStuckOnly || gfitLadderMaxHits > 0) && (!gfitOn || gfitSpecies == null)) {
+            LOGGER.warning("ALERT gfitLadderStuckOnly and gfitLadderMaxHits have no effect without gfit and gfitSpecies");
+        }
+        if (gfitSpeciesMaxRefits > 0 && (!gfitOn || !gfitSpeciesAuto)) {
+            LOGGER.warning("ALERT gfitSpeciesMaxRefits has no effect without gfit and gfitSpecies auto");
         }
         if (AlertTier1.on()) {
             tableMap.put(BEAM_TABLE, 3);

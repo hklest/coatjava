@@ -83,6 +83,28 @@ public class ALERTEngineConfigTest {
     }
 
     @Test
+    public void gfitFitLimitValues() {
+        boolean[] ok = new boolean[1];
+        ALERTEngine absent = configured(new HashMap<>(), ok);
+        assertTrue(ok[0]);
+        assertFalse(absent.isGfitLadderStuckOnly());
+        assertEquals(0, absent.getGfitLadderMaxHits());
+        assertEquals(0, absent.getGfitSpeciesMaxRefits());
+        ALERTEngine engine = configured(Map.of("gfitLadderStuckOnly", "true", "gfitLadderMaxHits", " 5 ", "gfitSpeciesMaxRefits", "2"), ok);
+        assertTrue(ok[0]);
+        assertTrue(engine.isGfitLadderStuckOnly());
+        assertEquals(5, engine.getGfitLadderMaxHits());
+        assertEquals(2, engine.getGfitSpeciesMaxRefits());
+        assertFalse(configured(Map.of("gfitLadderStuckOnly", "false"), ok).isGfitLadderStuckOnly());
+        assertTrue(ok[0]);
+        for (String[] bad : new String[][] {{"gfitLadderStuckOnly", "yes"}, {"gfitLadderMaxHits", "-2"}, {"gfitLadderMaxHits", "five"},
+                {"gfitSpeciesMaxRefits", "-1"}, {"gfitSpeciesMaxRefits", "1.5"}}) {
+            configured(Map.of(bad[0], bad[1]), ok);
+            assertFalse(bad[0] + "=" + bad[1], ok[0]);
+        }
+    }
+
+    @Test
     public void gfitWallUmValues() {
         boolean[] ok = new boolean[1];
         ALERTEngine absent = configured(new HashMap<>(), ok);

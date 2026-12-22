@@ -694,7 +694,7 @@
     "entries": [
       {"name": "trackid", "type": "S", "info": "track id, as AHDC::gtrack and AHDC::kftrack"},
       {"name": "pid", "type": "I", "info": "PDG code of the hypothesis of the row: 2212 p, 1000010020 d, 1000010030 t, 1000020030 He3, 1000020040 He4; rows of a track come in this order"},
-      {"name": "status", "type": "B", "info": "0 fitted: the row is the proton fit (p row) or a refit under its own hypothesis (own kinematics, cost and likelihoods); 1 pruned (scored at the proton fit, p along its direction); 2 vetoed by the wedge hit (He4 only); 3 the fit failed or the track was not scored (all values NaN, ll_dedx NaN, ll_tof 0, n_dedx 0)"},
+      {"name": "status", "type": "B", "info": "0 fitted: the row is the proton fit (p row) or a refit under its own hypothesis (own kinematics, cost and likelihoods); 1 pruned by the score window or gfitSpeciesMaxRefits (scored at the proton fit, p along its direction); 2 vetoed by the wedge hit (He4 only); 3 the fit failed or the track was not scored (all values NaN, ll_dedx NaN, ll_tof 0, n_dedx 0)"},
       {"name": "flags", "type": "B", "info": "bit flags: 1 chosen (the hypothesis of the default label), 2 no calibrated ATOF time for the run or no usable ATOF time on the track (ll_tof is 0), 4 the response of the hypothesis is scaled and not calibrated on data (t and He3), 8 no dE/dx likelihood (no species dE/dx constants for the run or no usable hits: ll_dedx is NaN)"},
       {"name": "p", "type": "F", "info": "vertex momentum of the hypothesis in MeV: the fit's own for status 0, otherwise the momentum that has the same mid-chamber rigidity (r = 55 mm) as the fit, NaN if status 3"},
       {"name": "px", "type": "F", "info": "px in MeV, direction of the fit at the vertex, magnitude p"},

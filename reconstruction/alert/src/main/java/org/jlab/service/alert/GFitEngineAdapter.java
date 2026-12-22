@@ -123,6 +123,11 @@ class GFitEngineAdapter {
     private final int minHits;
     /** gfitSpecies auto: the fit is the forced proton one, followed by the species fit and label of every track. */
     private final boolean auto;
+    /** gates of the start ladder (YAML gfitLadderStuckOnly, gfitLadderMaxHits), part of the fit configurations; false and 0 = off. */
+    private final boolean ladderStuckOnly;
+    private final int ladderMaxHits;
+    /** at most this many hypotheses other than p refitted per track (YAML gfitSpeciesMaxRefits), 0 = off. */
+    private final int maxRefits;
     private volatile RunContext ctx;
     /** runs already reported (missing table or failure), to log once per run. */
     private final Set<Integer> reported = Collections.synchronizedSet(new HashSet<>());
@@ -153,15 +158,29 @@ class GFitEngineAdapter {
     /** as above; {@code auto} is gfitSpecies auto ({@code species} is then {@link Species#P}). */
     GFitEngineAdapter(boolean recovery, GFitConfig.Regime regime, int minHits, double wallUm, boolean time, boolean dedx, Species species,
             boolean auto) {
+        this(recovery, regime, minHits, wallUm, time, dedx, species, auto, false, 0, 0);
+    }
+
+    /** as above with the ladder gates ({@link GFitConfig#withLadderGate}) and the refit cap; false and 0: off. */
+    GFitEngineAdapter(boolean recovery, GFitConfig.Regime regime, int minHits, double wallUm, boolean time, boolean dedx, Species species,
+            boolean auto, boolean ladderStuckOnly, int ladderMaxHits, int maxRefits) {
         if (auto && species != Species.P) throw new IllegalArgumentException("gfitSpecies auto needs the proton hypothesis");
         this.auto = auto;
         this.regime = regime;
         this.minHits = minHits;
+        this.ladderStuckOnly = ladderStuckOnly;
+        this.ladderMaxHits = ladderMaxHits;
+        this.maxRefits = maxRefits;
         GFitConfig c = config(regime).withSwitches(time, dedx);
         this.wallUm = wallUm;
         if (!Double.isNaN(wallUm)) c = c.withWallUm(wallUm);
-        this.cfg = species == null ? c : c.withSpecies(species);
+        this.cfg = ladderGate(species == null ? c : c.withSpecies(species));
         this.recovery = recovery;
+    }
+
+    /** the ladder gates of the engine applied to c (unchanged with both off). */
+    private GFitConfig ladderGate(GFitConfig c) {
+        return ladderStuckOnly || ladderMaxHits > 0 ? c.withLadderGate(ladderStuckOnly, ladderMaxHits) : c;
     }
 
     /** the fit configuration of the stage (tests). */
@@ -308,7 +327,7 @@ class GFitEngineAdapter {
                         return o.status == 0;
                     };
             SpeciesFit.run(species.like, s.spw, t, ev, s.r, ev.half, species.timeTab == null ? null : species.timeTab[ev.half], ev.aTimeSp,
-                    wedge, species.rule, refit, s.refitResult(), out);
+                    wedge, species.rule, refit, s.refitResult(), out, species.maxRefits);
             return true;
         }
     }
@@ -321,8 +340,15 @@ class GFitEngineAdapter {
         /** decision rule of the run (null: no gfit_species_rule or gfit_position table, no refits and no label). */
         final SpeciesRule rule;
 
+        /** gfitSpeciesMaxRefits (0 = no cap). */
+        final int maxRefits;
+
         SpeciesStage(SpeciesLikelihood like, AtofPositionTable[] timeTab, SwitchConstants.TimeChannels tc, SpeciesRule rule) {
-            this.like = like; this.timeTab = timeTab; this.tc = tc; this.rule = rule;
+            this(like, timeTab, tc, rule, 0);
+        }
+
+        SpeciesStage(SpeciesLikelihood like, AtofPositionTable[] timeTab, SwitchConstants.TimeChannels tc, SpeciesRule rule, int maxRefits) {
+            this.like = like; this.timeTab = timeTab; this.tc = tc; this.rule = rule; this.maxRefits = maxRefits;
         }
     }
 
@@ -412,6 +438,7 @@ class GFitEngineAdapter {
                     GFitConfig lowCfg = GFitConfig.forRegime(GFitConfig.Regime.LOW);
                     if (!Double.isNaN(wallUm)) lowCfg = lowCfg.withWallUm(wallUm);
                     if (cfg.speciesOn()) lowCfg = lowCfg.withSpecies(cfg.species());
+                    lowCfg = ladderGate(lowCfg);
                     fitsLow = new Fits(lowCfg.withSwitches(tabTime != null, dx != null), beam, prop, geo, tab, tabTime, dx, recovery);
                 }
                 if (auto) {
@@ -495,7 +522,7 @@ class GFitEngineAdapter {
         }
         if (!off.isEmpty() && reportedTerms.add("species " + run))
             LOGGER.warning("ALERT gfitSpecies auto, run " + run + ": " + String.join("; ", off));
-        return new SpeciesStage(like, tt, tcs, rule);
+        return new SpeciesStage(like, tt, tcs, rule, maxRefits);
     }
 
     /** time table per half and channel constants of one run. */

@@ -26,6 +26,28 @@ public final class SpeciesFit {
 		return assoc[2];
 	}
 
+	/**
+	 * Keeps at most {@code max} hypotheses other than p FITTED, ranked by the proton-fit score sA (finite before non-finite, ties to the
+	 * lower index); the other FITTED ones become PRUNED. p and VETOED rows are untouched.
+	 */
+	static void capRefits(double[] sA, int[] status, int max) {
+		final int p = Species.P.ordinal();
+		boolean[] kept = new boolean[SpeciesScores.NS];
+		int nKept = 0;
+		while (true) {
+			int best = -1;
+			for (int i = 0; i < SpeciesScores.NS; i++) {
+				if (i == p || kept[i] || status[i] != SpeciesScores.FITTED) continue;
+				if (best < 0 || Double.isFinite(sA[i]) && (!Double.isFinite(sA[best]) || sA[i] > sA[best])) best = i;
+			}
+			if (best < 0) return;
+			if (nKept < max) {
+				kept[best] = true;
+				nKept++;
+			} else status[best] = SpeciesScores.PRUNED;
+		}
+	}
+
 	private static void setFailed(SpeciesScores out, int i) {
 		out.status[i] = SpeciesScores.FAILED;
 		out.pv[i] = Double.NaN;
@@ -53,6 +75,16 @@ public final class SpeciesFit {
 	 */
 	public static void run(SpeciesLikelihood like, SpeciesLikelihood.Workspace w, GFitTrack t, GFitEvent ev, GFitResult pfit, int half,
 			AtofPositionTable timeTab, double[] aTimeCorr, double wedgePost, SpeciesRule rule, Refit refit, GFitResult scratch, SpeciesScores out) {
+		run(like, w, t, ev, pfit, half, timeTab, aTimeCorr, wedgePost, rule, refit, scratch, out, 0);
+	}
+
+	/**
+	 * As above; {@code maxRefits} &gt; 0 (YAML gfitSpeciesMaxRefits, 0 = off) refits at most that many hypotheses other than p: of those
+	 * the window leaves FITTED, the ones with the largest proton-fit scores ({@link #capRefits}); the others become PRUNED.
+	 */
+	public static void run(SpeciesLikelihood like, SpeciesLikelihood.Workspace w, GFitTrack t, GFitEvent ev, GFitResult pfit, int half,
+			AtofPositionTable timeTab, double[] aTimeCorr, double wedgePost, SpeciesRule rule, Refit refit, GFitResult scratch, SpeciesScores out,
+			int maxRefits) {
 		like.score(w, t, ev, pfit, half, timeTab, aTimeCorr, out);
 		out.wedge = wedgePost > SpeciesChooser.WEDGE_POST;
 		final int p = Species.P.ordinal();
@@ -69,6 +101,7 @@ public final class SpeciesFit {
 			return;
 		}
 		SpeciesChooser.prune(out.sA, out.wedge, rule.pruneDll, out.status);
+		if (maxRefits > 0) capRefits(out.sA, out.status, maxRefits);
 		for (Species h : Species.values()) {
 			final int i = h.ordinal();
 			if (i == p || out.status[i] != SpeciesScores.FITTED) continue;

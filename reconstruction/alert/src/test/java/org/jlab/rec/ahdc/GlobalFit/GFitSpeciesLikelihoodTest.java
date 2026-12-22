@@ -1,5 +1,6 @@
 package org.jlab.rec.ahdc.GlobalFit;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
@@ -187,6 +188,41 @@ public class GFitSpeciesLikelihoodTest {
 		assertTrue(Double.isNaN(sc.llDedx[0]));
 		assertTrue((sc.flags[0] & SpeciesScores.FLAG_NO_DEDX) != 0);
 		assertEquals(-1, sc.chosen);
+	}
+
+	/** with a refit cap only the best proton-fit scores besides p are refitted, the others are pruned; a cap of 0 is the uncapped run. */
+	@Test
+	public void refitCapLimitsTheRefits() {
+		Toy toy = new Toy();
+		SpeciesRule wide = new SpeciesRule(1.0, 1.0, 1.0, 1e9);
+		int[] calls = {0};
+		SpeciesFit.Refit refit = (h, o) -> {
+			calls[0]++;
+			o.copyFrom(toy.fit);
+			return true;
+		};
+		SpeciesScores all = new SpeciesScores(), zero = new SpeciesScores(), one = new SpeciesScores();
+		SpeciesFit.run(like, like.workspace(64), toy.t, toy.ev, toy.fit, 0, null, null, 0.0, wide, refit, new GFitResult(64), all);
+		assertEquals(4, calls[0]);
+		calls[0] = 0;
+		SpeciesFit.run(like, like.workspace(64), toy.t, toy.ev, toy.fit, 0, null, null, 0.0, wide, refit, new GFitResult(64), zero, 0);
+		assertEquals(4, calls[0]);
+		assertArrayEquals(all.status, zero.status);
+		assertArrayEquals(all.s, zero.s, 0.0);
+		assertEquals(all.chosen, zero.chosen);
+		calls[0] = 0;
+		SpeciesFit.run(like, like.workspace(64), toy.t, toy.ev, toy.fit, 0, null, null, 0.0, wide, refit, new GFitResult(64), one, 1);
+		assertEquals(1, calls[0]);
+		int fitted = 0;
+		for (int i = 1; i < SpeciesScores.NS; i++) {
+			if (one.status[i] != SpeciesScores.FITTED) {
+				assertEquals(SpeciesScores.PRUNED, one.status[i]);
+				continue;
+			}
+			fitted++;
+			for (int j = 1; j < SpeciesScores.NS; j++) assertTrue(one.sA[i] >= one.sA[j]);
+		}
+		assertEquals(1, fitted);
 	}
 
 	/** a wedge row at the proton time and place gives the proton a better time likelihood than the slower deuteron. */

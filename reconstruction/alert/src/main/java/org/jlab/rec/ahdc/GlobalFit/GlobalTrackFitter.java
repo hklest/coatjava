@@ -284,6 +284,8 @@ public final class GlobalTrackFitter {
 			nst++;
 		}
 		out.nstart = nst;
+		// gate of the extra ladder starts (off by default: every start of every track)
+		final boolean ladderTrack = startLadder && (cfg.ladderMaxHits() <= 0 || t.nHits() <= cfg.ladderMaxHits());
 		ws.lnpLo = -1e9;
 		ws.rOutHit = startLadder ? StartBound.outermostRadius(ws, geo) : 0.0;
 		// ---- fit each start (helix prefit first), keep minima
@@ -318,7 +320,7 @@ public final class GlobalTrackFitter {
 				sLn = u[2];
 			}
 			double F = outer(u, nh, ze, ws);
-			if (startLadder) {      // best of four: also the starts at 1.15, 1.5 and 2 times p_min
+			if (ladderTrack && (!cfg.ladderStuckOnly() || stuckFirst(u, sLn, sRaw, ws.lnpLo))) {      // best of four: also the starts at 1.15, 1.5 and 2 times p_min
 				for (int q = 0; q < StartBound.LADDER.length; q++) {
 					ntot += ws.lmIt;
 					System.arraycopy(u, 0, minU, nmin * NPAR, NPAR);
@@ -474,6 +476,14 @@ public final class GlobalTrackFitter {
 			out.hitKind[k] = ws.lkind[k]; out.hitRow[k] = ws.lkind[k] != 2 ? ws.lrow[k] : -1; out.hitWire[k] = ws.lg[k];
 		}
 		out.nh = nhh;
+	}
+
+	/** ln p of 2.99 GeV/c: a fit above it sits at the 3 GeV/c bound of {@link LevMar#inb}. */
+	private static final double LNP_NEAR_MAX = Math.log(2.99);
+
+	/** the first fit of a start ended at its start (ln p within 1e-9 of the start before or after the clamp) or at a momentum bound (p_min or near 3 GeV/c). */
+	static boolean stuckFirst(double[] u, double sLn, double sRaw, double lnpLo) {
+		return Math.abs(u[2] - sLn) < 1e-9 || Math.abs(u[2] - sRaw) < 1e-9 || u[2] > LNP_NEAR_MAX || u[2] - lnpLo < 1e-6;
 	}
 
 	private static boolean finite(double x) { return !(Double.isNaN(x) || Double.isInfinite(x)); }
