@@ -18,7 +18,7 @@ import org.junit.Test;
 public class GFitSpeciesConfigTest {
 
     private static GFitEngineAdapter adapter(double wallUm, Species species) {
-        return new GFitEngineAdapter(true, true, GFitConfig.Regime.HIGH, 0, wallUm, false, false, species);
+        return new GFitEngineAdapter(true, GFitConfig.Regime.HIGH, 0, wallUm, false, false, species);
     }
 
     @Test

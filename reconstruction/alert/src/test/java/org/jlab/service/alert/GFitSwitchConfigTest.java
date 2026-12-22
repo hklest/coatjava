@@ -20,7 +20,7 @@ import org.junit.Test;
 public class GFitSwitchConfigTest {
 
     private static GFitEngineAdapter adapter(boolean time, boolean dedx) {
-        return new GFitEngineAdapter(true, true, GFitConfig.Regime.HIGH, 0, Double.NaN, time, dedx);
+        return new GFitEngineAdapter(true, GFitConfig.Regime.HIGH, 0, Double.NaN, time, dedx);
     }
 
     @Test

@@ -76,6 +76,9 @@ public final class Propagator {
 	/** the particle hypothesis of this propagator. */
 	public Species species() { return species; }
 
+	/** the field map. */
+	public FieldGrid field() { return fld; }
+
 	/**
 	 * Propagation of state u = (d0, phi0, ln p, z0, theta, k0..k9) with kinks u[5..14] (kink j on plane j/2, component j%2;
 	 * plane 5 has none). Fills the nodes in ws.out, ws.nn, ws.flags, ws.regnode, ws.aux,
