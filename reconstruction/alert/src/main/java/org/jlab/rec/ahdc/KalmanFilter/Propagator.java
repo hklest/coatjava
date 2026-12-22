@@ -175,8 +175,8 @@ public class Propagator {
 	/**
 	 * Propagate over a fixed path length with equal steps and no stopping
 	 * condition. Used to build the transport Jacobian: unlike {@link #propagate},
-	 * the result is a smooth function of the initial state, so finite differences
-	 * are well defined. The thin target wall is ignored (gas only).
+	 * the result is a smooth function of the initial state (except where a step
+	 * starts at a change of material), so finite differences are well defined. The thin target wall is ignored (gas only).
 	 */
 	void propagateFixedPath(Stepper stepper, double pathLength, HashMap<String, Material> materialHashMap) {
 		final double maxStep = 0.5; // mm

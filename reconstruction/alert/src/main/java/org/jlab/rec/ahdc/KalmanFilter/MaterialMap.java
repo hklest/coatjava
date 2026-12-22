@@ -19,7 +19,6 @@ public class MaterialMap {
 	/** Outer radius of that helium, mm. */
 	static final double HELIUM_RMAX = 30;
 
-	/** The default materials. */
 	public static HashMap<String, Material> generateMaterials() {
 		return generateMaterials(false);
 	}

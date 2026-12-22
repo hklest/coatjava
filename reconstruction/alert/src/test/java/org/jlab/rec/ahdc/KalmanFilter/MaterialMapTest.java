@@ -19,7 +19,13 @@ public class MaterialMapTest {
         Propagator prop = new Propagator(new RungeKutta4(PDGDatabase.getParticleById(2212), 6, new double[] {0.0, 0.0, 0.0}));
         prop.propagate(s, new RadialSurfaceKFHit(60.0), materials);
         assertEquals(60.0, s.r(), 0.1);
-        return Math.hypot(300.0, M) - Math.hypot(s.p(), M);
+        double loss = Math.hypot(300.0, M) - Math.hypot(s.p(), M);
+        // the fixed-path propagation of the Jacobian crosses the same materials
+        Stepper fixed = new Stepper(new double[] {5.0, 0.0, 0.0, 300.0, 0.0, 0.0});
+        fixed.initialize(true);
+        prop.propagateFixedPath(fixed, 55.0, materials);
+        assertEquals(loss, Math.hypot(300.0, M) - Math.hypot(fixed.p(), M), 0.02 * loss);
+        return loss;
     }
 
     /** Energy loss [MeV] of a 300 MeV/c proton in a path [mm] of one material, at constant momentum. */
