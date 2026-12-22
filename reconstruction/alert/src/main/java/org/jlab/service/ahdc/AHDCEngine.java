@@ -13,6 +13,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -29,6 +30,16 @@ import org.jlab.detector.pulse.ModeAHDC;
  *
  *  Track finding (preclustering, AI/CV track finders, DOCA refinement,
  *  helix fit) lives in ALERTEngine.
+ *
+ *  YAML keys, shown with their default values (quote every value); any other value stops the engine:
+ *  <pre>{@code
+ *  configuration:
+ *    services:
+ *      AHDC:
+ *        hitWalk: "off"        # time-walk correction of the drift distance against time over threshold: off | cubic | cubic2
+ *        simHitCuts: "false"   # apply the raw-hit cuts of data to simulation too: true | false
+ *  }</pre>
+ *  The global fit's hit recovery converts the raw rows itself and applies neither.
  */
 public class AHDCEngine extends ReconstructionEngine {
     static final Logger LOGGER = Logger.getLogger(AHDCEngine.class.getName());
@@ -44,6 +55,8 @@ public class AHDCEngine extends ReconstructionEngine {
     private IndexedTable ahdcTimeOverThresholdTable;
     private volatile IndexedTable ahdcStatusTable;
     private boolean statusApply = false;
+    private HitReader.Walk hitWalk = HitReader.Walk.OFF;
+    private boolean simHitCuts = false;
     /** hcTier1 key of this engine, null before init(). */
     private Boolean tier1 = null;
 
@@ -128,10 +141,40 @@ public class AHDCEngine extends ReconstructionEngine {
         ahdcStatusTable = statusTable(this, "AHDC", "/calibration/alert/ahdc/status", 3, statusApply, run);
     }
 
+    HitReader.Walk getHitWalk() { return hitWalk; }
+    boolean isSimHitCuts() { return simHitCuts; }
+
+    /**
+     * Reads the hitWalk and simHitCuts keys.
+     * @return false, with a SEVERE message, on a value that is not allowed
+     */
+    boolean readHitConfig(Function<String, String> config) {
+        String w = config.apply("hitWalk");
+        String cuts = config.apply("simHitCuts");
+        HitReader.Walk mode = HitReader.Walk.OFF;
+        if ("cubic".equals(w)) mode = HitReader.Walk.CUBIC;
+        else if ("cubic2".equals(w)) mode = HitReader.Walk.CUBIC2;
+        else if (w != null && !"off".equals(w)) {
+            LOGGER.severe("Invalid option parsed for AHDC hitWalk: " + w);
+            return false;
+        }
+        if (cuts != null && !"true".equals(cuts) && !"false".equals(cuts)) {
+            LOGGER.severe("Invalid option parsed for AHDC simHitCuts: " + cuts);
+            return false;
+        }
+        hitWalk = mode;
+        simHitCuts = "true".equals(cuts);
+        return true;
+    }
+
     @Override
     public boolean init() {
 
         tier1 = AlertTier1.configure(this.getEngineConfigString(AlertTier1.YAML_KEY));
+        if (!readHitConfig(this::getEngineConfigString)) {
+            setFatal(); // the framework ignores the return value of init()
+            return false;
+        }
         // the tier-1 switch selects the high-occupancy pulse extraction
         ahdcExtractor = AlertTier1.on() ? new ModeAHDC(true) : new ModeAHDC();
 
@@ -179,7 +222,8 @@ public class AHDCEngine extends ReconstructionEngine {
             boolean simulation = event.hasBank("MC::Particle");
             HitReader hitReader = new HitReader(event, AHDCdet, simulation,
                     ahdcRawHitCutsTable, ahdcTimeOffsetsTable, ahdcTimeToDistanceWireTable,
-                    ahdcTimeOverThresholdTable, ahdcAdcGainsTable, ahdcStatusTable);
+                    ahdcTimeOverThresholdTable, ahdcAdcGainsTable, ahdcStatusTable,
+                    hitWalk, simHitCuts);
             ArrayList<Hit> AHDC_Hits = hitReader.get_AHDCHits();
 
             RecoBankWriter writer = new RecoBankWriter();

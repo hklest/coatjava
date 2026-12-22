@@ -45,6 +45,7 @@ import org.jlab.rec.ahdc.TrackFindingMode;
 import org.jlab.rec.ahdc.PreCluster.PreCluster;
 import org.jlab.rec.ahdc.PreCluster.PreClusterFinder;
 import org.jlab.rec.ahdc.Hit.Hit;
+import org.jlab.rec.ahdc.Hit.HitErrorModel;
 import org.jlab.rec.alert.TrackFinding.AITrackFinder;
 import org.jlab.rec.alert.TrackFinding.DistanceTrackFinder;
 import org.jlab.rec.alert.TrackFinding.GNNTrackFinder;
@@ -94,9 +95,10 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  *       # gfitMinHits: "5"     # optional: fit only tracks with at least this many fit hits (only with gfit); absent = all tracks
  *       # gfitWallUm: "55"     # optional: target wall [um] of the fit, a number in [0, 1000); absent = the default wall
  *       useBeamOffsetTable: "false"   # add the ALERT beam offset of CCDB to the beam position in data (only with hcTier1 or gfit)
+ *       hitErrorModel: "false"        # doca error of the Kalman filter from the CCDB error model
  * }</pre>
  *
- * The switches {@code gfit}, {@code gfitRecovery} and {@code useBeamOffsetTable} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
+ * The switches {@code gfit}, {@code gfitRecovery}, {@code useBeamOffsetTable} and {@code hitErrorModel} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
  * {@code gfitWallUm} a number in [0, 1000); any other value
  * stops the engine. Quote every value: a number without quotes aborts the reading of the YAML configuration. With {@code gfit} off the engine
  * output is unchanged and nothing of the fit is loaded. With it on, the fit runs after the second Kalman-filter pass and needs
@@ -121,6 +123,12 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  * index 0, 0, 0) is added to /geometry/beam/position, which gives the beam line in the AHDC frame, wherever this engine uses the
  * beam position: in the Kalman filter with {@code hcTier1} and in the global fit with {@code gfit}; AHDC::track, made before these
  * fits, does not use it. The offset is not added in simulation, which has the AHDC at its nominal position. No other detector reads the table. Without it the offset is zero and a WARNING is logged at the run change. With the key off the table is not read.
+ *
+ * With {@code hitErrorModel: "true"} the doca error of each AHDC hit in the Kalman filter is taken from {@link HitErrorModel}: ADC class,
+ * distance, number of AHDC::adc rows of the event, raised pedestal and pre-pulse samples of AHDC::wf, with the parameters of the CCDB
+ * tables /calibration/alert/ahdc/kf_errmodel and kf_median_pedestal. The factor 2 of {@code hcTier1} on the error still applies; the
+ * model is meant to be used with it. When a table is missing for a run, one WARNING is logged and the formula of ADC and time is kept.
+ * The global fit does not use the model.
  *
  * @author  Whit Armstrong
  * @author  Noemie Pilleux
@@ -188,12 +196,16 @@ public class ALERTEngine extends ReconstructionEngine {
         /** AHDC channel status for the hit recovery of the global fit, null without masking. */
         final IndexedTable ahdcStatus;
 
-        RunConstants(int run, boolean simulation, IndexedTable ahdcGains, double[] beam, IndexedTable ahdcStatus) {
+        /** AHDC doca error model, null with hitErrorModel off or without its tables. */
+        final HitErrorModel errorModel;
+
+        RunConstants(int run, boolean simulation, IndexedTable ahdcGains, double[] beam, IndexedTable ahdcStatus, HitErrorModel errorModel) {
             this.run = run;
             this.simulation = simulation;
             this.ahdcGains = ahdcGains;
             this.beam = beam;
             this.ahdcStatus = ahdcStatus;
+            this.errorModel = errorModel;
         }
     }
 
@@ -215,10 +227,53 @@ public class ALERTEngine extends ReconstructionEngine {
             }
             IndexedTable status = gfitOn && gfitRecovery && AHDCEngine.useStatusTable(this)
                     ? AHDCEngine.statusTable(this, "AHDC (global fit)", "/calibration/alert/ahdc/status", 3, true, newRun) : null;
-            c = new RunConstants(newRun, simulation, gains, beam, status);
+            HitErrorModel errorModel = hitErrorModelOn
+                    ? errorModel(errorModelTable(newRun, HitErrorModel.TABLE), errorModelTable(newRun, HitErrorModel.PED_TABLE), newRun) : null;
+            c = new RunConstants(newRun, simulation, gains, beam, status, errorModel);
             runConstants = c;
             return c;
         }
+    }
+
+    /** An optional table of the error model, null when CCDB has none; a table that cannot be read stops the engine. */
+    private IndexedTable errorModelTable(int run, String name) {
+        try {
+            return AHDCEngine.loadOptionalStatusTable(name, 3, run, AHDCEngine.resolveVariation(this), getEngineConfigString("timestamp"));
+        } catch (IllegalStateException e) {
+            LOGGER.log(Level.SEVERE, "ALERT error model table " + name + ", run " + run + " could not be read, engine stopped", e);
+            setFatal();
+            return null;
+        }
+    }
+
+    /** The doca error model of the two tables, null with a WARNING when one is missing. */
+    static HitErrorModel errorModel(IndexedTable par, IndexedTable ped, int run) {
+        if (par == null || !par.hasEntry(0, 0, 0) || ped == null) {
+            LOGGER.warning("ALERT hitErrorModel, run " + run + ": " + HitErrorModel.TABLE + " or " + HitErrorModel.PED_TABLE
+                    + " not available, the doca error formula of ADC and time is used");
+            return null;
+        }
+        return new HitErrorModel(par, ped);
+    }
+
+    /**
+     * Sets the doca error of the model on a hit; the hit id is its AHDC::adc row + 1. The tail excess is the mean of the first four
+     * AHDC::wf samples above the pedestal. Without the row the hit keeps the formula error.
+     */
+    static void applyErrorModel(HitErrorModel model, Hit hit, DataBank adc, DataBank wf) {
+        int row = hit.getId() - 1;
+        if (adc == null || row < 0 || row >= adc.rows()) return;
+        double ped = adc.getFloat("ped", row);
+        double tail = 0.0;
+        if (wf != null && ped > 0.0) {
+            int w = adc.getDescriptor().hasEntry("windex") ? adc.getShort("windex", row) : wf.rows() == adc.rows() ? row : -1;
+            if (w >= 0 && w < wf.rows()) {
+                double pre = 0.25 * (wf.getShort("s1", w) + wf.getShort("s2", w) + wf.getShort("s3", w) + wf.getShort("s4", w));
+                tail = Math.max(0.0, pre - ped);
+            }
+        }
+        hit.setDocaError(model.sigma(hit.getDoca(), hit.getRawADC(), adc.rows(), 10 * hit.getSuperLayerId() + hit.getLayerId(),
+                hit.getWireId(), ped, tail));
     }
 
     // Global track fit switches (ALERT.gfit* YAML keys)
@@ -231,6 +286,8 @@ public class ALERTEngine extends ReconstructionEngine {
 
     /** add the ALERT beam offset table to the beam position (YAML useBeamOffsetTable). */
     private boolean beamOffsetOn = false;
+    /** doca error of the Kalman filter from the CCDB error model (YAML hitErrorModel). */
+    private boolean hitErrorModelOn = false;
 
     /** global track fit, constructed in init() only when gfit is on. */
     private GFitEngineAdapter gfit;
@@ -283,13 +340,14 @@ public class ALERTEngine extends ReconstructionEngine {
     }
 
     boolean isBeamOffsetOn() { return beamOffsetOn; }
+    boolean isHitErrorModelOn() { return hitErrorModelOn; }
     boolean isGfitOn() { return gfitOn; }
     boolean isGfitRecovery() { return gfitRecovery; }
     int getGfitMinHits() { return gfitMinHits; }
     double getGfitWallUm() { return gfitWallUm; }
 
     /**
-     * Read the gfit* and useBeamOffsetTable YAML keys and register AHDC::gtrack when gfit is on.
+     * Read the gfit*, useBeamOffsetTable and hitErrorModel YAML keys and register AHDC::gtrack when gfit is on.
      * @return false if a switch holds anything other than "true" or "false", gfitMinHits is not a non-negative
      *         integer or gfitWallUm not a number in [0, 1000)
      */
@@ -301,6 +359,7 @@ public class ALERTEngine extends ReconstructionEngine {
         Boolean on = readSwitch(config, "gfit", false);
         Boolean recovery = readSwitch(config, "gfitRecovery", true);
         Boolean beamOffset = readSwitch(config, "useBeamOffsetTable", false);
+        Boolean errorModel = readSwitch(config, "hitErrorModel", false);
         int minHits = readCount(config, "gfitMinHits");
         String wallStr = config.apply("gfitWallUm");
         double wallUm = Double.NaN;
@@ -316,10 +375,11 @@ public class ALERTEngine extends ReconstructionEngine {
                 wallOk = false;
             }
         }
-        if (on == null || recovery == null || beamOffset == null || minHits < 0 || !wallOk) return false;
+        if (on == null || recovery == null || beamOffset == null || errorModel == null || minHits < 0 || !wallOk) return false;
         gfitOn = on;
         gfitRecovery = recovery;
         beamOffsetOn = beamOffset;
+        hitErrorModelOn = errorModel;
         gfitMinHits = minHits;
         gfitWallUm = wallUm;
         if (gfitOn) this.registerOutputBank("AHDC::gtrack");
@@ -809,6 +869,8 @@ public class ALERTEngine extends ReconstructionEngine {
         DataBank trackBank = event.getBank("AHDC::track");
         DataBank hitBank = event.getBank("AHDC::hits");
         ArrayList<Track> AHDC_tracks = new ArrayList<>();
+        DataBank errorAdcBank = constants.errorModel != null && event.hasBank("AHDC::adc") ? event.getBank("AHDC::adc") : null;
+        DataBank errorWfBank = constants.errorModel != null && event.hasBank("AHDC::wf") ? event.getBank("AHDC::wf") : null;
         for (int row = 0; row < trackBank.rows(); row++) {
             int trackid = trackBank.getInt("trackid", row);
             ArrayList<Hit> AHDC_hits = new ArrayList<>();
@@ -829,6 +891,7 @@ public class ALERTEngine extends ReconstructionEngine {
                     hit.setTrackId(trackid);
                     hit.setADC(adc);
                     hit.setToT(tot);
+                    if (constants.errorModel != null) applyErrorModel(constants.errorModel, hit, errorAdcBank, errorWfBank);
                     AHDC_hits.add(hit);
                 }
             }

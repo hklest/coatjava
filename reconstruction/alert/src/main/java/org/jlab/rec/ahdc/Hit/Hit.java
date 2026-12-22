@@ -37,6 +37,7 @@ public class Hit implements Comparable<Hit>, KFHit {
 	private int	trackId;
 	private boolean dafOn = false; // KF DAF: measurement is the weighted mixture of +-doca on the signed distance
 	private double  dafPlus, dafMinus;
+	private double  docaError = Double.NaN; // doca error [mm] of HitErrorModel, NaN = the formula of adc and time
 
     //updated constructor with ADC
 	/**
@@ -234,12 +235,16 @@ public class Hit implements Comparable<Hit>, KFHit {
 		double error_on_adc = (1.15146 * safeAdc + 437.63) / (3.21187 * safeAdc + 878.855); // mm
 		double error_on_time = (0.4423 * safeTime + 13.7215) / (0.846038 * safeTime + 31.9867); // mm
 		double error = error_on_adc*error_on_time/mean_error; // mm
+		if (!Double.isNaN(docaError)) error = docaError;
 		if (tier1 && (!Double.isFinite(error) || error <= 0.0)) error = mean_error;
 		double variance = Math.pow((tier1 ? 2.0 : 1.0) * error, 2); // tier-1 doubles the doca error
 		if (dafOn) variance /= Math.max(dafPlus + dafMinus, 1e-6);
 		return new Array2DRowRealMatrix(new double[][]{{variance}}); // mm^2
 		//return new Array2DRowRealMatrix(new double[][]{{0.09}});
 	}
+
+	/** Replaces the doca error [mm] of the adc and time formula; the factor of the tier-1 switch still applies. */
+	public void setDocaError(double error) {this.docaError = error;}
 
 	/** Doca variance without the DAF weight. */
 	public double getDocaVariance() {

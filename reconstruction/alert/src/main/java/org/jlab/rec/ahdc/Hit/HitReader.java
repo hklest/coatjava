@@ -16,8 +16,15 @@ import org.jlab.utils.groups.IndexedTable;
  * data mode, and builds the list of {@link Hit} objects used by downstream reconstruction.
  * In simulation mode, the per-wire cuts and data-only ADC/ToT corrections are bypassed,
  * and truth information is additionally read from the {@code MC::True} bank into {@link TrueHit}s.
+ * Two options, off by default, correct the distance for time walk ({@link Walk}) and apply the raw-hit cuts in simulation too.
  */
 public class HitReader {
+
+    /** Time-walk correction of the drift distance as a function of the time over threshold. */
+    public enum Walk { OFF, CUBIC, CUBIC2 }
+
+    /** Coefficients of {@link Walk#CUBIC2}, constant term first, from a fit of the time walk in data. */
+    private static final double[] WALK_CUBIC2 = {-0.096246, -0.185285, 0.050493, -0.044};
 
     // Hit selection and timing of the high-occupancy (tier-1) regime; the stock values apply with the switch off.
     private final boolean tier1 = AlertTier1.on();
@@ -34,6 +41,8 @@ public class HitReader {
     private ArrayList<Hit>     _AHDCHits;
     private ArrayList<TrueHit> _TrueAHDCHits;
     private boolean sim = false;
+    private final Walk walk;
+    private final boolean simHitCuts;
 
     /**
      * Constructs a HitReader without a channel status table and eagerly populates the hit lists.
@@ -69,7 +78,22 @@ public class HitReader {
      */
     public HitReader(DataEvent event, AlertDCDetector detector, boolean simulation, IndexedTable rawHitCutsTable, IndexedTable timeOffsetsTable,
 					 IndexedTable timeToDistanceWireTable, IndexedTable timeOverThresholdTable, IndexedTable adcGainsTable, IndexedTable statusTable) {
+        this(event, detector, simulation, rawHitCutsTable, timeOffsetsTable, timeToDistanceWireTable, timeOverThresholdTable, adcGainsTable,
+                statusTable, Walk.OFF, false);
+    }
+
+    /**
+     * Like the constructor with a status table, with the two options of the AHDC engine.
+     *
+     * @param walk       time-walk correction of the distance
+     * @param simHitCuts apply the raw-hit cuts of data to simulation too
+     */
+    public HitReader(DataEvent event, AlertDCDetector detector, boolean simulation, IndexedTable rawHitCutsTable, IndexedTable timeOffsetsTable,
+					 IndexedTable timeToDistanceWireTable, IndexedTable timeOverThresholdTable, IndexedTable adcGainsTable, IndexedTable statusTable,
+					 Walk walk, boolean simHitCuts) {
         sim = simulation;
+        this.walk = walk;
+        this.simHitCuts = simHitCuts;
         fetch_AHDCHits(event, detector, rawHitCutsTable, timeOffsetsTable, timeToDistanceWireTable, timeOverThresholdTable, adcGainsTable, statusTable);
         if (simulation) fetch_TrueAHDCHits(event);
     }
@@ -86,6 +110,19 @@ public class HitReader {
 	public static double calibratedTime(double leadingEdge, double t0, double startTime, boolean simulation) {
 		double shift = AlertTier1.on() && !simulation ? TIER1_T0_SHIFT : 0.0;
 		return leadingEdge - (t0 + shift) - startTime;
+	}
+
+	/**
+	 * Distance [mm] that a time-walk correction subtracts.
+	 *
+	 * @param walk correction, 0 is returned for {@link Walk#OFF}
+	 * @param tot  time over threshold, ns, limited to 240 - 616
+	 */
+	static double walkCorrection(Walk walk, double tot) {
+		double x = (Math.min(Math.max(tot, 240.0), 616.0) - 430.0) / 100.0;
+		if (walk == Walk.CUBIC) return -0.182 * x + 0.006 * x * x - 0.044 * x * x * x;
+		if (walk == Walk.CUBIC2) return WALK_CUBIC2[0] + x * (WALK_CUBIC2[1] + x * (WALK_CUBIC2[2] + x * WALK_CUBIC2[3]));
+		return 0.0;
 	}
 
 	/**
@@ -214,8 +251,9 @@ public class HitReader {
 			if (!sim) {
 				double totCorr = timeOverThresholdTable.getDoubleValue("totCorr", sector, number, wire);
 				if (totCorr != 0.0) totUsed = timeOverThreshold * totCorr;
-
-				// Hit selection (cuts) — only applied on data, bypassed in sim
+			}
+			if (!sim || simHitCuts) {
+				// Hit selection (cuts) — applied on data; in sim only with simHitCuts
 				long hash = rawHitCutsTable.getList().getIndexGenerator().hashCode(sector, number, wire);
 				double t_min   = Double.isNaN(TMIN) ? rawHitCutsTable.getDoubleValueByHash("t_min", hash) : TMIN;
 				double t_max   = Double.isNaN(TMAX) ? rawHitCutsTable.getDoubleValueByHash("t_max", hash) : TMAX;
@@ -246,6 +284,7 @@ public class HitReader {
 
 			// DOCA from calibrated time
 			double doca = (time < 0) ? 0.0 : T2Dfunction(sector, number, wire, time, timeToDistanceWireTable);
+			if (walk != Walk.OFF && doca > 0) doca = Math.max(0.0, doca - walkCorrection(walk, totUsed));
 
 			// ADC gain calibration
 			double adcCal = adcRaw;

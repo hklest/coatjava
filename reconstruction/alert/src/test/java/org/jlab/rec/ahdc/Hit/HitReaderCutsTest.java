@@ -59,6 +59,10 @@ public class HitReaderCutsTest {
 
     /** Raw rows on wires 1..n of layer 11, {leading edge, time over threshold, pedestal, waveform type}; t0 = 100 and start time 50. */
     private static List<Hit> read(boolean simulation, double[][] rows) {
+        return read(simulation, rows, HitReader.Walk.OFF, false);
+    }
+
+    private static List<Hit> read(boolean simulation, double[][] rows, HitReader.Walk walk, boolean simHitCuts) {
         String old = System.getProperty("CLAS12DIR");
         if (old == null) System.setProperty("CLAS12DIR", new File("../../etc/bankdefs/hipo4").isDirectory() ? "../../" : ".");
         HipoDataEvent event = TestEvent.get(DetectorType.ATOF);
@@ -99,7 +103,8 @@ public class HitReaderCutsTest {
             gains.setDoubleValue(1.0, "gainCorr", 1, 11, i + 1);
         }
         event.appendBank(adc);
-        return new HitReader(event, new AlertDCFactory().createDetectorCLAS(ZERO_CP), simulation, cuts, t0, t2d, tot, gains).get_AHDCHits();
+        return new HitReader(event, new AlertDCFactory().createDetectorCLAS(ZERO_CP), simulation, cuts, t0, t2d, tot, gains, null, walk, simHitCuts)
+                .get_AHDCHits();
     }
 
     private static List<Integer> wires(List<Hit> hits) {
@@ -146,5 +151,45 @@ public class HitReaderCutsTest {
             AlertTier1.set(true);
         }
         assertEquals("no cuts in simulation", rows.length, read(true, rows).size());
+    }
+
+    /** simHitCuts applies the cuts of data to simulation and changes nothing in data. */
+    @Test
+    public void simHitCutsApplyTheDataCutsInSimulation() {
+        double[][] rows = {
+            {200, 400, 200, 0},                        // 1 inside all cuts
+            {200, 224, 200, 0}, {200, 400, 376, 0},    // 2, 3 ToT, pedestal
+            {100 + 241, 400, 200, 0},                  // 4 time (no start time and no shift in simulation)
+        };
+        assertEquals(List.of(1, 2, 3, 4), wires(read(true, rows)));
+        assertEquals(List.of(1), wires(read(true, rows, HitReader.Walk.OFF, true)));
+        assertEquals(wires(read(false, rows)), wires(read(false, rows, HitReader.Walk.OFF, true)));
+    }
+
+    @Test
+    public void walkCorrectionValues() {
+        for (double tot : new double[] {100, 240, 430, 800}) assertEquals(0.0, HitReader.walkCorrection(HitReader.Walk.OFF, tot), 0.0);
+        assertEquals(0.0, HitReader.walkCorrection(HitReader.Walk.CUBIC, 430), 1e-15);
+        assertEquals(-0.096246, HitReader.walkCorrection(HitReader.Walk.CUBIC2, 430), 1e-12);
+        double x = -1.9;
+        assertEquals(-0.182 * x + 0.006 * x * x - 0.044 * x * x * x, HitReader.walkCorrection(HitReader.Walk.CUBIC, 240), 1e-12);
+        assertEquals(-0.096246 - 0.185285 * x + 0.050493 * x * x - 0.044 * x * x * x,
+                HitReader.walkCorrection(HitReader.Walk.CUBIC2, 240), 1e-12);
+        for (HitReader.Walk w : new HitReader.Walk[] {HitReader.Walk.CUBIC, HitReader.Walk.CUBIC2}) {
+            assertEquals(HitReader.walkCorrection(w, 240), HitReader.walkCorrection(w, 100), 0.0);
+            assertEquals(HitReader.walkCorrection(w, 616), HitReader.walkCorrection(w, 800), 0.0);
+        }
+    }
+
+    /** the walk correction is subtracted from the distance, which stays non-negative, in data and simulation. */
+    @Test
+    public void walkCorrectsTheDistance() {
+        double[][] rows = {{300, 300, 200, 0}};
+        for (boolean mc : new boolean[] {false, true}) {
+            double plain = read(mc, rows).get(0).getDoca();
+            for (HitReader.Walk w : new HitReader.Walk[] {HitReader.Walk.CUBIC, HitReader.Walk.CUBIC2}) {
+                assertEquals(Math.max(0.0, plain - HitReader.walkCorrection(w, 300)), read(mc, rows, w, false).get(0).getDoca(), 1e-12);
+            }
+        }
     }
 }
