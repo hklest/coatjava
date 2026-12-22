@@ -44,6 +44,8 @@ public class GFitProcessTest {
     private final AlertDCDetector det = new AlertDCFactory().createDetectorCLAS(ZERO_CP);
     private final CellGeometry geo = GFitEngineAdapter.geometry(det);
     private final Map<String, IndexedTable> ccdb = new HashMap<>();
+    private GFitConfig.Regime regime = GFitConfig.Regime.HIGH;
+    private boolean atofZ = true;
     private double[] doca;
     private int[] layer, wire;
 
@@ -133,7 +135,7 @@ public class GFitProcessTest {
         kf.setFloat("py", 0, (float) (1.1 * P * Math.sin(THETA) * Math.sin(PHI + 0.03)));
         kf.setFloat("pz", 0, (float) (1.1 * P * Math.cos(THETA)));
         kf.setFloat("z", 0, (float) Z);
-        GFitEngineAdapter a = new GFitEngineAdapter(true, GFitConfig.Regime.HIGH, 0, Double.NaN) {
+        GFitEngineAdapter a = new GFitEngineAdapter(true, regime, 0, Double.NaN, atofZ) {
             @Override
             FieldGrid field(double shift) {
                 int n = FIELD_NR * FIELD_NZ;
@@ -166,6 +168,49 @@ public class GFitProcessTest {
             assertEquals(what, 8, g.getShort("n_hits", 0));
             assertEquals(what, P, p(g), 0.1 * P);
             assertEquals(what, Z, g.getFloat("z", 0), 10);
+        }
+    }
+
+    /** cost of the fit with one ATOF bar hit at z (no hit: NaN z), in the fit configuration of {@link #regime}. */
+    private float barCost(double z) {
+        HipoDataEvent ev = event(false, -2000, -36);
+        if (!Double.isNaN(z)) {
+            DataBank a = ev.createBank("ATOF::hits", 1);
+            a.setInt("sector", 0, 1);
+            a.setInt("component", 0, 10);
+            a.setFloat("x", 0, (float) (80 * Math.cos(PHI)));
+            a.setFloat("y", 0, (float) (80 * Math.sin(PHI)));
+            a.setFloat("z", 0, (float) z);
+            a.setFloat("time", 0, 2f);
+            a.setFloat("energy", 0, 2f);
+            ev.appendBank(a);
+        }
+        return gtrack(ev, false, -5, -36, null).getFloat("cost", 0);
+    }
+
+    /** gfitAtofZ off reaches the high-rate and the low-rate fit: no bar |z| cut, and the cost does not follow the bar z. */
+    @Test
+    public void atofZOffInBothRegimes() {
+        AlertTier1.set(true);
+        setUpTrack(-5);
+        String[] n = {"wz_len", "wz_sig", "wz_off", "row_w", "wphi_sig", "wphi_off", "bz_off", "bz_sig1", "bz_sig2", "bz_f2",
+            "bphi_sig", "bphi_off", "eta_w", "eta_b", "rho_w", "rho_b", "t_win", "t_off", "t_s1", "t_s2", "t_f2", "t_mlate",
+            "t_slate", "t_flate", "t_fbg"};
+        double[] v = {28, 3, 0, 0.105, 0.03, 0, 0, 30, 80, 0.1, 0.05, 0, 0.9, 0.9, 0.001, 0.001, 1.3, 0, 1, 2, 0.1, 1, 1, 0.1, 0.1};
+        IndexedTable pos = new IndexedTable(3, String.join("/D:", n) + "/D");
+        pos.addEntry(0, 0, 0);
+        for (int i = 0; i < n.length; i++) pos.setDoubleValue(v[i], n[i], 0, 0, 0);
+        ccdb.put(CcdbConstants.ATOF_POSITION, pos);
+        // AUTO selects the low-rate configuration for an event without wedge hits
+        for (GFitConfig.Regime r : new GFitConfig.Regime[] {GFitConfig.Regime.HIGH, GFitConfig.Regime.AUTO}) {
+            regime = r;
+            atofZ = true;
+            float none = barCost(Double.NaN);
+            assertEquals(r.name(), none, barCost(250), 0);      // beyond the |z| cut
+            assertTrue(r.name(), Math.abs(barCost(20) - barCost(120)) > 1);
+            atofZ = false;
+            assertTrue(r.name(), Math.abs(barCost(250) - barCost(Double.NaN)) > 0.5);
+            assertEquals(r.name(), barCost(20), barCost(120), 0.1);
         }
     }
 

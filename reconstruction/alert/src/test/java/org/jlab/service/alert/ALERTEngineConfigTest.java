@@ -47,7 +47,7 @@ public class ALERTEngineConfigTest {
 
     @Test
     public void gfitBadValue() {
-        for (String key : new String[] {"gfit", "gfitRecovery", "useBeamOffsetTable"}) {
+        for (String key : new String[] {"gfit", "gfitRecovery", "gfitAtofZ", "useBeamOffsetTable"}) {
             Map<String, String> config = new HashMap<>();
             config.put(key, "maybe");
             boolean[] ok = new boolean[1];
@@ -64,6 +64,20 @@ public class ALERTEngineConfigTest {
         assertFalse(configured(Map.of("useBeamOffsetTable", "false"), ok).isBeamOffsetOn());
         assertTrue(configured(Map.of("useBeamOffsetTable", "true"), ok).isBeamOffsetOn());
         assertTrue(ok[0]);
+    }
+
+    @Test
+    public void gfitAtofZValues() {
+        boolean[] ok = new boolean[1];
+        assertTrue(configured(new HashMap<>(), ok).isGfitAtofZ());
+        assertTrue(ok[0]);
+        assertTrue(configured(Map.of("gfitAtofZ", "true"), ok).isGfitAtofZ());
+        assertFalse(configured(Map.of("gfitAtofZ", "false"), ok).isGfitAtofZ());
+        assertTrue(ok[0]);
+        configured(Map.of("gfitAtofZ", "off"), ok);
+        assertFalse(ok[0]);
+        assertTrue(new GFitEngineAdapter(true, GFitConfig.Regime.HIGH, 0, Double.NaN).fitConfig().atofZ());
+        assertFalse(new GFitEngineAdapter(true, GFitConfig.Regime.HIGH, 0, Double.NaN, false).fitConfig().atofZ());
     }
 
     @Test

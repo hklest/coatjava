@@ -69,6 +69,21 @@ public final class AtofPositionTable {
 		return new AtofPositionTable(p, offset, scale);
 	}
 
+	/**
+	 * Copy with flat bar and wedge z likelihoods (length and widths 1000 mm, the background densities rescaled by the same
+	 * factors so the association odds stay); the azimuth likelihoods and all other parameters are kept.
+	 */
+	public AtofPositionTable withFlatZ() {
+		double[] p = par.clone();
+		p[P_RHOW] *= p[P_WZLEN] / 1000.0;
+		p[P_WZLEN] = 1000.0;
+		double f2 = p[P_BZF2], s1 = p[P_BZS1], s2 = p[P_BZS2];
+		p[P_RHOB] *= (1.0 / 1000.0) / ((1 - f2) / s1 + f2 / s2);
+		p[P_BZS1] = 1000.0;
+		p[P_BZS2] = 1000.0;
+		return new AtofPositionTable(p, offset, scale);
+	}
+
 	/** {offset, scale} = the offset row and the scale row (first component) of a flat 2 x 60 x 2 array. */
 	public static double[][] recalFromBzRecal(double[] bzRecal) {
 		double[] o = new double[NBAR], s = new double[NBAR];

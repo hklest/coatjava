@@ -169,4 +169,35 @@ public class GFitCcdbConstantsTest {
 		assertEquals(0.0, a.par()[AtofTerm.P_ETAW], 0.0);
 		assertEquals(0.0, a.par()[AtofTerm.P_ETAB], 0.0);
 	}
+
+	/** flat z: only the z widths, the wedge length and the background densities change; the bar filter keeps a bar at |z| = 250 mm. */
+	@Test
+	public void flatZ() {
+		Map<String, IndexedTable> m = tables();
+		AtofPositionTable t = new CcdbConstants((run, name) -> m.get(name)).atofPosition(1);
+		AtofPositionTable f = t.withFlatZ();
+		assertEquals(1000.0, f.par()[AtofTerm.P_BZS1], 0.0);
+		assertEquals(1000.0, f.par()[AtofTerm.P_BZS2], 0.0);
+		assertEquals(1000.0, f.par()[AtofTerm.P_WZLEN], 0.0);
+		for (int k = 0; k < AtofPositionTable.NP; k++) {
+			if (k == AtofTerm.P_BZS1 || k == AtofTerm.P_BZS2 || k == AtofTerm.P_WZLEN || k == AtofTerm.P_RHOW || k == AtofTerm.P_RHOB) continue;
+			assertEquals("parameter " + k, t.par()[k], f.par()[k], 0.0);
+		}
+
+		GFitEvent ev = new GFitEvent();
+		ev.startTime = 50.0;
+		ev.atofTimeHasStartSub = true;
+		ev.isBar = new boolean[] {true};
+		ev.sector = new int[] {3};
+		ev.layer = new int[] {1};
+		ev.comp = new int[] {10};
+		ev.ax = new double[1];
+		ev.ay = new double[1];
+		ev.az = new double[] {-250.0};
+		ev.tBank = new double[] {2.0};
+		GFitConfig on = GFitConfig.highRateDefault();
+		assertTrue(on.atofZ());
+		assertArrayEquals(new boolean[] {false}, AtofTerm.filterBarCandidates(ev, on));
+		assertArrayEquals(new boolean[] {true}, AtofTerm.filterBarCandidates(ev, on.withAtofZ(false)));
+	}
 }

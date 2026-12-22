@@ -104,11 +104,17 @@ class GFitEngineAdapter {
      * @param wallUm              target wall override [um], NaN = the default wall of the fit
      */
     GFitEngineAdapter(boolean recovery, GFitConfig.Regime regime, int minHits, double wallUm) {
+        this(recovery, regime, minHits, wallUm, true);
+    }
+
+    /** as above; atofZ (YAML gfitAtofZ) false: the ATOF bar and wedge z are flat and the bar time filter has no |z| cut. */
+    GFitEngineAdapter(boolean recovery, GFitConfig.Regime regime, int minHits, double wallUm, boolean atofZ) {
         this.regime = regime;
         this.minHits = minHits;
         GFitConfig c = config(regime);
         this.wallUm = wallUm;
-        this.cfg = Double.isNaN(wallUm) ? c : c.withWallUm(wallUm);
+        GFitConfig w = Double.isNaN(wallUm) ? c : c.withWallUm(wallUm);
+        this.cfg = atofZ ? w : w.withAtofZ(false);
         this.recovery = recovery;
     }
 
@@ -258,6 +264,7 @@ class GFitEngineAdapter {
                 CcdbConstants consts = new CcdbConstants(src);
                 AtofPositionTable tab = consts.atofPosition(run);
                 atofTerm = consts.hasAtofPosition(run);
+                if (!cfg.atofZ()) tab = tab.withFlatZ();
                 double[] beam = consts.beamXY(run, mc);
                 CellGeometry geo = geometry(det);
                 FieldGrid field = field(vzShift);
@@ -266,6 +273,7 @@ class GFitEngineAdapter {
                 if (AlertTier1.on() && regime == GFitConfig.Regime.AUTO) {
                     GFitConfig lowCfg = GFitConfig.forRegime(GFitConfig.Regime.LOW);
                     if (!Double.isNaN(wallUm)) lowCfg = lowCfg.withWallUm(wallUm);
+                    if (!cfg.atofZ()) lowCfg = lowCfg.withAtofZ(false);
                     fitsLow = new Fits(lowCfg, beam, prop, geo, tab, recovery);
                 }
                 if (recovery) {

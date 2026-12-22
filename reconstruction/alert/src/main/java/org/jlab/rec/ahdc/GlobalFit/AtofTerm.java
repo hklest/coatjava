@@ -18,7 +18,7 @@ public final class AtofTerm {
 	static final double ROW = Math.toRadians(6.0), WIN_ROWS = 3.0, NONE_ROWS = 1.5;
 	private static final double SQ2 = Math.sqrt(2.0), ISQ2PI = 1.0 / Math.sqrt(2.0 * Math.PI), TWOPI = 2.0 * Math.PI;
 	private static final double TAPER_LO_OFFSET = 0.10, TAPER_HI_OFFSET = 0.05, TPDF_FLOOR = 1e-12;
-	/** bar time filter: bar rows with |z| up to BAR_FILTER_ZMAX_MM and a time since start in [-BAR_FILTER_T_EARLY_NS, BAR_FILTER_T_LATE_NS] are
+	/** bar time filter: bar rows with |z| up to BAR_FILTER_ZMAX_MM (no z cut without {@link GFitConfig#atofZ()}) and a time since start in [-BAR_FILTER_T_EARLY_NS, BAR_FILTER_T_LATE_NS] are
 	 * kept per sector at most one per BAR_FILTER_DT_NS window. */
 	private static final double BAR_FILTER_ZMAX_MM = 199.85, BAR_FILTER_T_EARLY_NS = 2.0, BAR_FILTER_T_LATE_NS = 14.9, BAR_FILTER_DT_NS = 3.0;
 	/** crosstalk veto: a bar hit is dropped when an adjacent bar fired up to this long before it [ns]. */
@@ -461,7 +461,7 @@ public final class AtofTerm {
 		boolean validStart = Double.isFinite(ev.startTime);
 		for (int r = 0; r < na; r++) {
 			if (!ev.isBar[r]) continue;
-			if (!Double.isFinite(ev.az[r]) || Math.abs(ev.az[r]) > BAR_FILTER_ZMAX_MM) continue;
+			if (!Double.isFinite(ev.az[r]) || (cfg.atofZ() && Math.abs(ev.az[r]) > BAR_FILTER_ZMAX_MM)) continue;
 			if (ev.aEnergy != null && (!Double.isFinite(ev.aEnergy[r]) || ev.aEnergy[r] <= 0.0)) continue;
 			if (!validStart) {
 				keep[r] = true;

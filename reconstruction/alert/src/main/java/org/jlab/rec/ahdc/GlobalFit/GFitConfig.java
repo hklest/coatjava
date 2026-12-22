@@ -33,6 +33,8 @@ public final class GFitConfig {
 	/** override of wallUm(); null = default. */
 	private Double wallUmOverride = null;
 	private boolean zOn = true, atofOn = true;
+	/** ATOF bar and wedge z in the fit (YAML gfitAtofZ). */
+	private boolean atofZ = true;
 	private int maxit = 40;
 	// recovery windows and pool half-width
 	private double recTLo = -60.0, recTHi = 240.0, recTotMin = 0.0, recAdcMin = 0.0, recWfMax = 6.0, recKRes = 3.0;
@@ -59,7 +61,7 @@ public final class GFitConfig {
 		c.boxEdge = boxEdge; c.boxEps = boxEps; c.dboxClip = dboxClip; c.delta = delta; c.wMin = wMin;
 		c.fMs = fMs.clone(); c.tolCost = tolCost; c.tolStep = tolStep; c.b0Pscale = b0Pscale;
 		c.wallUmOverride = wallUmOverride;
-		c.zOn = zOn; c.atofOn = atofOn; c.maxit = maxit;
+		c.zOn = zOn; c.atofOn = atofOn; c.atofZ = atofZ; c.maxit = maxit;
 		c.recTLo = recTLo; c.recTHi = recTHi; c.recTotMin = recTotMin; c.recAdcMin = recAdcMin; c.recWfMax = recWfMax;
 		c.recKRes = recKRes; c.errScale = errScale; c.recDropWorst = recDropWorst; c.recQ = recQ; c.recRounds = recRounds; c.recPoolW = recPoolW;
 		c.atofTaper = atofTaper; c.safeKfError = safeKfError; c.barTimeFilter = barTimeFilter; c.barCrosstalkVeto = barCrosstalkVeto;
@@ -166,6 +168,10 @@ public final class GFitConfig {
 	public GFitConfig withWallUm(double um) { GFitConfig c = copy(); c.wallUmOverride = um; return c; }
 	public boolean zOn() { return zOn; }
 	public boolean atofOn() { return atofOn; }
+	/** ATOF z on (the default); off, the fit uses a table with flat bar and wedge z and the bar time filter has no |z| cut. */
+	public boolean atofZ() { return atofZ; }
+	/** copy with the ATOF z switch (YAML gfitAtofZ); see {@link #atofZ()}. */
+	public GFitConfig withAtofZ(boolean on) { GFitConfig c = copy(); c.atofZ = on; return c; }
 	public int maxit() { return maxit; }
 	public boolean atofTaper() { return atofTaper; }
 	public boolean safeKfError() { return safeKfError; }

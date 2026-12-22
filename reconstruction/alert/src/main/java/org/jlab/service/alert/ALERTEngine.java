@@ -92,11 +92,12 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  *       gfit: "false"          # event-level global track fit, writes AHDC::gtrack
  *       gfitRecovery: "true"   # hit recovery after the fit (only with gfit)
  *       # gfitMinHits: "5"     # optional: fit only tracks with at least this many fit hits (only with gfit); absent = all tracks
+ *       gfitAtofZ: "true"      # ATOF bar and wedge z in the global fit (only with gfit); "false" = flat z, azimuth kept, no bar |z| cut
  *       # gfitWallUm: "55"     # optional: target wall [um] of the fit, a number in [0, 1000); absent = the default wall
  *       useBeamOffsetTable: "false"   # add the ALERT beam offset of CCDB to the beam position in data (only with hcTier1 or gfit)
  * }</pre>
  *
- * The switches {@code gfit}, {@code gfitRecovery} and {@code useBeamOffsetTable} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
+ * The switches {@code gfit}, {@code gfitRecovery}, {@code gfitAtofZ} and {@code useBeamOffsetTable} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
  * {@code gfitWallUm} a number in [0, 1000); any other value
  * stops the engine. Quote every value: a number without quotes aborts the reading of the YAML configuration. With {@code gfit} off the engine
  * output is unchanged and nothing of the fit is loaded. With it on, the fit runs after the second Kalman-filter pass and needs
@@ -110,7 +111,9 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  * high-rate configuration, or the low-rate one while the running mean of ATOF wedges per event is below 14; the mean counts the
  * events with tracks of the run processed so far, so the choice depends on the processing order. With the
  * key off it is the stock fit. The fit is for protons only, with the energy loss of a hydrogen gas target. With {@code useStatusTable: "true"}
- * in the global section, the recovery also leaves out the AHDC channels that the status table masks.
+ * in the global section, the recovery also leaves out the AHDC channels that the status table masks. With {@code gfitAtofZ: "false"}
+ * (a reference for the ATOF z calibration) the bar and wedge z likelihoods of the fit are flat, the ATOF azimuth and the association
+ * are kept, and the bar time filter of the high-rate and low-rate configurations does not cut on the bar |z|.
  *
  * The master key {@code hcTier1: "true"} (global section of the YAML, see {@link AlertTier1}; off by default) turns on the
  * high-occupancy reconstruction changes of this engine: the beam position of the run in the Kalman filter (CCDB table
@@ -224,6 +227,8 @@ public class ALERTEngine extends ReconstructionEngine {
     // Global track fit switches (ALERT.gfit* YAML keys)
     private boolean gfitOn = false;
     private boolean gfitRecovery = true;
+    /** ATOF bar and wedge z in the fit (YAML gfitAtofZ). */
+    private boolean gfitAtofZ = true;
     /** fit only tracks with at least this many fit hits (YAML gfitMinHits), 0 = off. */
     private int gfitMinHits = 0;
     /** target wall override [um] (YAML gfitWallUm), NaN = the default wall of the fit. */
@@ -285,6 +290,7 @@ public class ALERTEngine extends ReconstructionEngine {
     boolean isBeamOffsetOn() { return beamOffsetOn; }
     boolean isGfitOn() { return gfitOn; }
     boolean isGfitRecovery() { return gfitRecovery; }
+    boolean isGfitAtofZ() { return gfitAtofZ; }
     int getGfitMinHits() { return gfitMinHits; }
     double getGfitWallUm() { return gfitWallUm; }
 
@@ -301,6 +307,7 @@ public class ALERTEngine extends ReconstructionEngine {
         Boolean on = readSwitch(config, "gfit", false);
         Boolean recovery = readSwitch(config, "gfitRecovery", true);
         Boolean beamOffset = readSwitch(config, "useBeamOffsetTable", false);
+        Boolean atofZ = readSwitch(config, "gfitAtofZ", true);
         int minHits = readCount(config, "gfitMinHits");
         String wallStr = config.apply("gfitWallUm");
         double wallUm = Double.NaN;
@@ -316,9 +323,10 @@ public class ALERTEngine extends ReconstructionEngine {
                 wallOk = false;
             }
         }
-        if (on == null || recovery == null || beamOffset == null || minHits < 0 || !wallOk) return false;
+        if (on == null || recovery == null || beamOffset == null || atofZ == null || minHits < 0 || !wallOk) return false;
         gfitOn = on;
         gfitRecovery = recovery;
+        gfitAtofZ = atofZ;
         beamOffsetOn = beamOffset;
         gfitMinHits = minHits;
         gfitWallUm = wallUm;
@@ -395,7 +403,7 @@ public class ALERTEngine extends ReconstructionEngine {
         Map<String, Integer> tableMap = new HashMap<>();
         tableMap.put("/calibration/alert/ahdc/gains", 3);
         if (gfitOn) {
-            gfit = new GFitEngineAdapter(gfitRecovery, AlertTier1.on() ? GFitConfig.Regime.AUTO : GFitConfig.Regime.HIGH, gfitMinHits, gfitWallUm);
+            gfit = new GFitEngineAdapter(gfitRecovery, AlertTier1.on() ? GFitConfig.Regime.AUTO : GFitConfig.Regime.HIGH, gfitMinHits, gfitWallUm, gfitAtofZ);
             tableMap.putAll(gfit.officialTables());
         }
         if (AlertTier1.on()) {
