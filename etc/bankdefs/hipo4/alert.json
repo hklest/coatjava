@@ -499,7 +499,7 @@
       }, {
         "name": "flags",
         "type": "S",
-        "info": "bit flags: 1 second minimum within cost 1, 2 p or theta outside the start grid, 4 covariance from the Gauss-Newton Hessian, 8 a hit flip won, 32 no ATOF row near the seed, 64 no electron vertex (z prior off), 128 seed from helix fit, 1024 failed high-rate clean-hit quality cuts, 4096 not fitted (gfitMinHits), Kalman-filter state"
+        "info": "bit flags: 1 second minimum within cost 1, 2 p or theta outside the start grid, 4 covariance from the Gauss-Newton Hessian, 8 a hit flip won, 32 no ATOF row near the seed, 64 no electron vertex (z prior off), 128 seed from helix fit, 256 ATOF time term used (gfitTime), 512 dE/dx not applied, fewer than 3 dE/dx hits: p_dedx, sig_p_dedx are the fit's p, sigma (gfitDedx), 1024 failed high-rate clean-hit quality cuts, 4096 not fitted (gfitMinHits), Kalman-filter state"
       }, {
         "name": "x",
         "type": "F",
@@ -636,6 +636,14 @@
         "name": "atof_component",
         "type": "B",
         "info": "ATOF::hits component of the most probable wedge hit at the fitted state, -1 if none or status not 0"
+      }, {
+        "name": "p_dedx",
+        "type": "F",
+        "info": "momentum from the dE/dx profile in MeV, NaN unless gfitDedx"
+      }, {
+        "name": "sig_p_dedx",
+        "type": "F",
+        "info": "uncertainty of p_dedx in MeV, NaN unless gfitDedx"
       }
     ]
   }, {

@@ -90,12 +90,14 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  *                        # (AI_MLP | CV_Distance | CV_Hough | AI_GNN)
  *       gfit: "false"          # event-level global track fit, writes AHDC::gtrack
  *       gfitRecovery: "true"   # hit recovery after the fit (only with gfit)
+ *       gfitTime: "false"      # ATOF wedge time term in the fit cost (only with gfit)
+ *       gfitDedx: "false"      # dE/dx profile combined with the fit (only with gfit)
  *       # gfitMinHits: 5       # optional: fit only tracks with at least this many fit hits (only with gfit); absent = all tracks
  *       # gfitWallUm: 55       # optional: target wall [um] of the fit, a number in [0, 1000); absent = the default wall
  *       useBeamOffsetTable: "false"   # add the ALERT beam offset of CCDB to the beam position (only with hcTier1 or gfit)
  * }</pre>
  *
- * The switches {@code gfit}, {@code gfitRecovery} and {@code useBeamOffsetTable} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
+ * The switches {@code gfit}, {@code gfitRecovery}, {@code gfitTime}, {@code gfitDedx} and {@code useBeamOffsetTable} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
  * {@code gfitWallUm} a number in [0, 1000); any other value makes {@link #init()} fail. With {@code gfit} off the engine
  * output is unchanged and nothing of the fit is loaded. With it on, the fit runs after the second Kalman-filter pass and needs
  * the CCDB table /geometry/beam/position (plus /calibration/alert/ahdc/time_offsets and
@@ -108,6 +110,12 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  * events with tracks of the run processed so far, so the choice depends on the processing order. With the
  * key off it is the stock fit. Use {@code gfit} together with {@code hcTier1}: with the master key off the fit subtracts the event
  * start time from the ATOF::hits times, from which the ATOF engine has already subtracted it, and {@link #init()} logs a WARNING.
+ *
+ * With {@code gfitTime: "true"} the fit adds the ATOF wedge time to its cost and needs the CCDB tables /calibration/alert/atof/gfit_time_keys,
+ * gfit_time_channel and gfit_time_walk (and the official time_offsets, then required). With {@code gfitDedx: "true"} a dE/dx profile is
+ * combined with the fit after it (tables /calibration/alert/ahdc/gfit_dedx, gfit_dedx_offset, gfit_dedx_toy, gfit_dedx_pdf,
+ * gfit_dedx_classvar); state, covariance and p of the fit are not changed. The gfit_* tables are not in the official CCDB: when one
+ * is missing for a run, that term is off for the run with one WARNING. Both keys need {@code gfit}; without it they log a WARNING and do nothing.
  *
  * The master key {@code hcTier1: "true"} (global section of the YAML, see {@link AlertTier1}; off by default) turns on the
  * high-occupancy reconstruction changes of this engine: the beam position of the run in the Kalman filter (CCDB table
@@ -184,6 +192,9 @@ public class ALERTEngine extends ReconstructionEngine {
     // Global track fit switches (ALERT.gfit* YAML keys)
     private boolean gfitOn = false;
     private boolean gfitRecovery = true;
+    /** ATOF time term and dE/dx term of the fit (YAML gfitTime, gfitDedx). */
+    private boolean gfitTime = false;
+    private boolean gfitDedx = false;
     /** fit only tracks with at least this many fit hits (YAML gfitMinHits), 0 = off. */
     private int gfitMinHits = 0;
     /** target wall override [um] (YAML gfitWallUm), NaN = the default wall of the fit. */
@@ -220,6 +231,7 @@ public class ALERTEngine extends ReconstructionEngine {
                 else LOGGER.info("ALERT global fit table " + name + ", run " + run + ": " + (t != null
                         ? "found with " + t.getRowCount() + " rows"
                         : name.equals(CcdbConstants.ATOF_POSITION) ? "not available, no ATOF term in the fit"
+                        : CcdbConstants.switchTables(true, true).contains(name) ? "not available"
                         : "not available, neutral bar z recalibration (offset 0, scale 1)"));
                 gfitNewTables.put(name, t);
             }
@@ -237,6 +249,8 @@ public class ALERTEngine extends ReconstructionEngine {
     boolean isBeamOffsetOn() { return beamOffsetOn; }
     boolean isGfitOn() { return gfitOn; }
     boolean isGfitRecovery() { return gfitRecovery; }
+    boolean isGfitTime() { return gfitTime; }
+    boolean isGfitDedx() { return gfitDedx; }
     int getGfitMinHits() { return gfitMinHits; }
     double getGfitWallUm() { return gfitWallUm; }
 
@@ -253,6 +267,8 @@ public class ALERTEngine extends ReconstructionEngine {
         Boolean on = readSwitch(config, "gfit", false);
         Boolean recovery = readSwitch(config, "gfitRecovery", true);
         Boolean beamOffset = readSwitch(config, "useBeamOffsetTable", false);
+        Boolean time = readSwitch(config, "gfitTime", false);
+        Boolean dedx = readSwitch(config, "gfitDedx", false);
         int minHits = readCount(config, "gfitMinHits");
         String wallStr = config.apply("gfitWallUm");
         double wallUm = Double.NaN;
@@ -268,9 +284,11 @@ public class ALERTEngine extends ReconstructionEngine {
                 wallOk = false;
             }
         }
-        if (on == null || recovery == null || beamOffset == null || minHits < 0 || !wallOk) return false;
+        if (on == null || recovery == null || beamOffset == null || minHits < 0 || !wallOk || time == null || dedx == null) return false;
         gfitOn = on;
         gfitRecovery = recovery;
+        gfitTime = time;
+        gfitDedx = dedx;
         beamOffsetOn = beamOffset;
         gfitMinHits = minHits;
         gfitWallUm = wallUm;
@@ -347,8 +365,12 @@ public class ALERTEngine extends ReconstructionEngine {
         if (gfitOn) {
             boolean tier1 = AlertTier1.on();
             if (!tier1) LOGGER.warning("ALERT gfit is on without hcTier1: the event start time is subtracted twice from the ATOF times of the fit");
-            gfit = new GFitEngineAdapter(gfitRecovery, tier1, tier1 ? GFitConfig.Regime.AUTO : GFitConfig.Regime.HIGH, gfitMinHits, gfitWallUm);
+            gfit = new GFitEngineAdapter(gfitRecovery, tier1, tier1 ? GFitConfig.Regime.AUTO : GFitConfig.Regime.HIGH, gfitMinHits, gfitWallUm,
+                    gfitTime, gfitDedx);
             tableMap.putAll(gfit.officialTables());
+        }
+        if (!gfitOn && (gfitTime || gfitDedx)) {
+            LOGGER.warning("ALERT gfitTime and gfitDedx have no effect without gfit");
         }
         if (AlertTier1.on()) {
             tableMap.put(BEAM_TABLE, 3);

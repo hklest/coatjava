@@ -7,6 +7,8 @@ package org.jlab.rec.ahdc.GlobalFit;
 public final class GFitEvent {
 	/** electron vertex z [mm]. */
 	public double ze;
+	/** half 0/1 of the event (event number parity): row of the half-indexed constants of the time and dE/dx terms. */
+	public int half;
 	/** start time [ns]. */
 	public double startTime;
 	/** true when {@link #tBank}/{@link #tFinal} already have REC::Event.startTime subtracted (ATOFEngine UseStartTime=true); preserves {@link #startTime} for RecoveryPool. */
@@ -17,6 +19,8 @@ public final class GFitEvent {
 	public boolean[] isBar;
 	/** ATOF energy per row (ATOF::hits.energy); when not null, a bar row with a non-finite or non-positive energy is no candidate. */
 	public double[] aEnergy;
+	/** corrected ATOF time per row ({@link AtofTimeCorrection}); null unless the time term is on. */
+	public double[] aTime;
 	public int[] sector, layer, comp;
 
 	/** global wire index of every AHDC row of the event, in row order. */

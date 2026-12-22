@@ -22,6 +22,7 @@ import org.jlab.io.base.DataBank;
 import org.jlab.io.base.DataEvent;
 import org.jlab.rec.ahdc.GlobalFit.AtofPositionTable;
 import org.jlab.rec.ahdc.GlobalFit.AtofTerm;
+import org.jlab.rec.ahdc.GlobalFit.AtofTimeCorrection;
 import org.jlab.rec.ahdc.GlobalFit.CcdbConstants;
 import org.jlab.rec.ahdc.GlobalFit.CellGeometry;
 import org.jlab.rec.ahdc.GlobalFit.FieldGrid;
@@ -36,6 +37,9 @@ import org.jlab.rec.ahdc.GlobalFit.HitRecovery;
 import org.jlab.rec.ahdc.GlobalFit.MaterialStack;
 import org.jlab.rec.ahdc.GlobalFit.Propagator;
 import org.jlab.rec.ahdc.GlobalFit.RecoveryPool;
+import org.jlab.rec.ahdc.GlobalFit.StoppingTables;
+import org.jlab.rec.ahdc.GlobalFit.SwitchConstants;
+import org.jlab.rec.ahdc.GlobalFit.SwitchedFit;
 import org.jlab.rec.ahdc.GlobalFit.TrackCost;
 import org.jlab.rec.ahdc.Hit.Hit;
 import org.jlab.rec.ahdc.Hit.HitReader;
@@ -62,6 +66,11 @@ import org.jlab.utils.groups.IndexedTable;
  * one), so the source it passes reads them through a tolerant loader that returns null for a missing table; see
  * {@link CcdbConstants} for the values used then.
  * The fit runs either way; a missing beam table skips it for the run (no AHDC::gtrack bank), logged once.
+ * <p>
+ * Optional terms, both off by default: with the time term the per-half time tables (gfit_time_keys) and the corrected wedge
+ * times of {@link AtofTimeCorrection} (ATOF::hits time and energy, time_offsets, gfit_time_channel, gfit_time_walk); with the
+ * dE/dx term the per-hit AHDC::adc ADC and ped and the gfit_dedx* constants. Their gfit_* tables are in {@link #NEW_TABLES}; a
+ * term with a missing table is off for the run, with one WARNING, and the fit is otherwise unchanged.
  */
 final class GFitEngineAdapter {
 
@@ -89,6 +98,8 @@ final class GFitEngineAdapter {
     private volatile RunContext ctx;
     /** runs already reported (missing table or failure), to log once per run. */
     private final Set<Integer> reported = Collections.synchronizedSet(new HashSet<>());
+    /** (term, run) already reported as off for a missing table. */
+    private final Set<String> reportedTerms = Collections.synchronizedSet(new HashSet<>());
     private final ThreadLocal<Scratch> scratch = ThreadLocal.withInitial(Scratch::new);
 
     /**
@@ -99,9 +110,15 @@ final class GFitEngineAdapter {
      * @param wallUm              target wall override [um], NaN = the default wall of the fit
      */
     GFitEngineAdapter(boolean recovery, boolean atofTimeHasStartSub, GFitConfig.Regime regime, int minHits, double wallUm) {
+        this(recovery, atofTimeHasStartSub, regime, minHits, wallUm, false, false);
+    }
+
+    /** as above with the ATOF time term ({@code time}) and the dE/dx term ({@code dedx}). */
+    GFitEngineAdapter(boolean recovery, boolean atofTimeHasStartSub, GFitConfig.Regime regime, int minHits, double wallUm,
+            boolean time, boolean dedx) {
         this.regime = regime;
         this.minHits = minHits;
-        GFitConfig c = config(atofTimeHasStartSub, regime);
+        GFitConfig c = config(atofTimeHasStartSub, regime).withSwitches(time, dedx);
         this.wallUm = wallUm;
         this.cfg = Double.isNaN(wallUm) ? c : c.withWallUm(wallUm);
         this.recovery = recovery;
@@ -120,12 +137,21 @@ final class GFitEngineAdapter {
         return c.withAtofTimeHasStartSub(tier1 && atofTimeHasStartSub);
     }
 
-    /** the tables of the fit that are not in the official CCDB: the ATOF position parameters, the bar z recalibration and the ALERT beam offset. */
-    static final Set<String> NEW_TABLES = Set.of(CcdbConstants.ATOF_POSITION, CcdbConstants.ATOF_BAR_Z, CcdbConstants.BEAM_OFFSET);
+    /** the tables of the fit that are not in the official CCDB: the ATOF position parameters, the bar z recalibration, the ALERT beam offset
+     * and the tables of the time and dE/dx terms. */
+    static final Set<String> NEW_TABLES = newTables();
+
+    private static Set<String> newTables() {
+        Set<String> s = new HashSet<>(CcdbConstants.switchTables(true, true));
+        s.addAll(List.of(CcdbConstants.ATOF_POSITION, CcdbConstants.ATOF_BAR_Z, CcdbConstants.BEAM_OFFSET));
+        return Set.copyOf(s);
+    }
 
     /** all CCDB tables the fit needs, name to index depth; the per-run check uses this list. */
     Map<String, Integer> requiredTables() {
-        return GFitConstants.requiredTables(recovery);
+        Map<String, Integer> m = GFitConstants.requiredTables(recovery);
+        if (cfg.timeOn()) m.put(CcdbConstants.TIME_OFFSETS, CcdbConstants.TIME_OFFSETS_DEPTH);
+        return m;
     }
 
     /**
@@ -158,11 +184,25 @@ final class GFitEngineAdapter {
         final Propagator prop;
         final CellGeometry geo;
         final AtofPositionTable table;
+        /** time table per half (null with the time term off), dE/dx constants (null with the dE/dx term off) and the sequence of
+         * the two per z-prior index (null with both off). */
+        final AtofPositionTable[] tableTime;
+        final SwitchConstants.DedxConstants dx;
+        final SwitchedFit[] sw;
         /** index 0 with the electron-vertex z prior, 1 without. */
         final GlobalTrackFitter[] fitter = new GlobalTrackFitter[2];
         final HitRecovery[] rec = new HitRecovery[2];
 
         Fits(GFitConfig base, double[] beam, Propagator prop, CellGeometry geo, AtofPositionTable table, boolean recovery) {
+            this(base, beam, prop, geo, table, null, null, recovery);
+        }
+
+        /** as above; {@code base} has the time and dE/dx switches on exactly when {@code tableTime} and {@code dx} are given. */
+        Fits(GFitConfig base, double[] beam, Propagator prop, CellGeometry geo, AtofPositionTable table, AtofPositionTable[] tableTime,
+                SwitchConstants.DedxConstants dx, boolean recovery) {
+            this.tableTime = tableTime;
+            this.dx = dx;
+            this.sw = tableTime != null || dx != null ? new SwitchedFit[2] : null;
             this.cfg = base.withBeam(beam[0], beam[1]);
             this.geo = geo;
             this.table = table;
@@ -172,12 +212,14 @@ final class GFitEngineAdapter {
                 TrackCost tc = new TrackCost(prop, geo, c);
                 fitter[z] = new GlobalTrackFitter(tc, prop, geo, c);
                 if (recovery) rec[z] = new HitRecovery(fitter[z], tc, geo, c);
+                if (sw != null) sw[z] = new SwitchedFit(fitter[z], rec[z], prop, geo, StoppingTables.proton());
             }
         }
 
         @Override
         public int fit(GFitTrack t, GFitEvent ev, boolean zPrior, GFitWorkspace ws, GFitResult out) {
             int z = zPrior ? 0 : 1;
+            if (sw != null) return sw[z].run(t, ev, table, tableTime == null ? null : tableTime[ev.half], true, dx, ws, out);
             fitter[z].fit(t, ev, table, true, ws, out);
             return rec[z] != null ? rec[z].recover(t, ev, table, true, out, ws, out) : 0;
         }
@@ -210,10 +252,18 @@ final class GFitEngineAdapter {
         final Fits fits, fitsLow;
         final IndexedTable t0, t2d;
         final double wedgesThresh;
+        /** wedge time constants of the run (null with the time term off). */
+        final SwitchConstants.TimeChannels tc;
         final AtomicLong autoEvents = new AtomicLong(), autoWedges = new AtomicLong();
 
         RunContext(int run, AlertDCDetector det, List<String> missing, Fits fits, Fits fitsLow, IndexedTable t0, IndexedTable t2d,
                 double wedgesThresh) {
+            this(run, det, missing, fits, fitsLow, t0, t2d, wedgesThresh, null);
+        }
+
+        RunContext(int run, AlertDCDetector det, List<String> missing, Fits fits, Fits fitsLow, IndexedTable t0, IndexedTable t2d,
+                double wedgesThresh, SwitchConstants.TimeChannels tc) {
+            this.tc = tc;
             this.run = run; this.det = det; this.missing = missing; this.fits = fits; this.fitsLow = fitsLow;
             this.t0 = t0; this.t2d = t2d; this.wedgesThresh = wedgesThresh;
         }
@@ -246,6 +296,7 @@ final class GFitEngineAdapter {
             for (String name : requiredTables().keySet()) if (src.table(run, name) == null) missing.add(name);
             Fits fits = null, fitsLow = null;
             IndexedTable t0 = null, t2d = null;
+            SwitchConstants.TimeChannels tc = null;
             if (missing.isEmpty()) {
                 CcdbConstants consts = new CcdbConstants(src);
                 AtofPositionTable tab = consts.atofPosition(run);
@@ -253,12 +304,16 @@ final class GFitEngineAdapter {
                 CellGeometry geo = geometry(det);
                 FieldGrid field = fieldFromSwim(new Swim());
                 Propagator prop = new Propagator(field, MaterialStack.standard(cfg.wallUm()), beam[0], beam[1]);
-                fits = new Fits(cfg, beam, prop, geo, tab, recovery);
+                TimeTerm time = timeTerm(consts, run, tab);
+                AtofPositionTable[] tabTime = time == null ? null : time.tables;
+                tc = time == null ? null : time.channels;
+                SwitchConstants.DedxConstants dx = dedxTerm(consts, run);
+                fits = new Fits(cfg.withSwitches(tabTime != null, dx != null), beam, prop, geo, tab, tabTime, dx, recovery);
                 if (AlertTier1.on() && regime == GFitConfig.Regime.AUTO) {
                     GFitConfig lowCfg = GFitConfig.forRegime(GFitConfig.Regime.LOW)
                             .withAtofTimeHasStartSub(cfg.atofTimeHasStartSub());
                     if (!Double.isNaN(wallUm)) lowCfg = lowCfg.withWallUm(wallUm);
-                    fitsLow = new Fits(lowCfg, beam, prop, geo, tab, recovery);
+                    fitsLow = new Fits(lowCfg.withSwitches(tabTime != null, dx != null), beam, prop, geo, tab, tabTime, dx, recovery);
                 }
                 if (recovery) {
                     t0 = src.table(run, T0_TABLE);
@@ -268,10 +323,48 @@ final class GFitEngineAdapter {
                 LOGGER.severe("ALERT global fit skipped for run " + run + " (no AHDC::gtrack): CCDB table(s) missing: "
                         + String.join(", ", missing));
             }
-            c = new RunContext(run, det, missing, fits, fitsLow, t0, t2d, WEDGES_THRESH);
+            c = new RunContext(run, det, missing, fits, fitsLow, t0, t2d, WEDGES_THRESH, tc);
             ctx = c;
             return c;
         }
+    }
+
+    /** time table per half and channel constants of one run. */
+    static final class TimeTerm {
+        final AtofPositionTable[] tables;
+        final SwitchConstants.TimeChannels channels;
+
+        TimeTerm(AtofPositionTable[] tables, SwitchConstants.TimeChannels channels) {
+            this.tables = tables; this.channels = channels;
+        }
+    }
+
+    /** the time term of the run on the position table {@code tab}; null when it is off or one of its tables is missing. */
+    TimeTerm timeTerm(CcdbConstants consts, int run, AtofPositionTable tab) {
+        if (!cfg.timeOn()) return null;
+        List<String> missing = consts.missingTimeTables(run);
+        if (!missing.isEmpty()) {
+            termOff("ATOF time", run, missing);
+            return null;
+        }
+        AtofPositionTable[] t = {tab.withTime(consts.timeKeys(run, 0)), tab.withTime(consts.timeKeys(run, 1))};
+        return new TimeTerm(t, consts.timeChannels(run));
+    }
+
+    /** the dE/dx constants of the run; null when the term is off or one of its tables is missing. */
+    SwitchConstants.DedxConstants dedxTerm(CcdbConstants consts, int run) {
+        if (!cfg.dedxOn()) return null;
+        try {
+            return consts.dedx(run);
+        } catch (CcdbConstants.MissingTableException e) {
+            termOff("dE/dx", run, e.tables());
+            return null;
+        }
+    }
+
+    private void termOff(String term, int run, List<String> tables) {
+        if (reportedTerms.add(term + " " + run))
+            LOGGER.warning("ALERT global fit: " + term + " term off for run " + run + ": CCDB table(s) missing: " + String.join(", ", tables));
     }
 
     /** the solenoid map of MAGFIELDS (its scale and z shift) on the fit grid; z_map = z + zsh with zsh = -10 x shift [cm]. */
@@ -344,6 +437,11 @@ final class GFitEngineAdapter {
             GFitEvent ev = event(event, ze, start, activeFits.geo);
             ev.atofTimeHasStartSub = activeCfg.atofTimeHasStartSub() && !mc;
             if (AlertTier1.on()) ev.aEnergy = atofEnergy(event);
+            if (activeCfg.timeOn() || activeCfg.dedxOn()) ev.half = half(eventNumber(event));
+            if (activeCfg.timeOn()) {
+                if (ev.aEnergy == null) ev.aEnergy = atofEnergy(event);
+                AtofTimeCorrection.correct(ev, c.tc, run);
+            }
             GFitTrack[] in = new GFitTrack[tracks.size()];
             int[] flags = new int[tracks.size()];
             boolean[] inTrack = new boolean[ev.eg.length];
@@ -354,6 +452,7 @@ final class GFitEngineAdapter {
                 double[] seed = seed(kfBank, kr, trackBank, t.get_trackId());
                 flags[k] = (seed[4] != 0 ? FLAG_HELIX_SEED : 0) | (el == null ? FLAG_NO_ELECTRON : 0);
                 in[k] = track(t.get_trackId(), t.getHits(), ev, activeFits.geo, activeCfg, seed, inTrack);
+                if (activeCfg.dedxOn()) dedxInputs(in[k], ev);
                 if (kfOnly != null && in[k].nHits() < minHits) {
                     kfOnly[k] = true;
                     rows[k] = Row.kalman(t.get_trackId(), kfBank, kr, flags[k], in[k].nHits(), activeFits.beam());
@@ -374,6 +473,27 @@ final class GFitEngineAdapter {
         double[] e = new double[m];
         for (int r = 0; r < m; r++) e[r] = a.getFloat("energy", r);
         return e;
+    }
+
+    /** per-hit AHDC::adc ADC and ped of the track's hits through their AHDC::adc row (dE/dx term only). */
+    static void dedxInputs(GFitTrack t, GFitEvent ev) {
+        int n = t.nHits();
+        t.hAdc = new double[n];
+        t.hPed = new double[n];
+        for (int i = 0; i < n; i++) {
+            t.hAdc[i] = ev.rAdc[t.hrow[i]];
+            t.hPed[i] = ev.rPed[t.hrow[i]];
+        }
+    }
+
+    /** table half of an event: event number parity (the split of the half-indexed constants). */
+    static int half(int eventNumber) {
+        return Math.floorMod(eventNumber, 2);
+    }
+
+    /** RUN::config event, 0 when the bank is absent. */
+    private static int eventNumber(DataEvent event) {
+        return event.hasBank("RUN::config") ? event.getBank("RUN::config").getInt("event", 0) : 0;
     }
 
     /** vz [cm], px, py, pz of the first pid-11 row of REC::Particle, null when there is none (as the Kalman filter's vertex). */
@@ -604,6 +724,7 @@ final class GFitEngineAdapter {
     static final class Row {
         int trackid, status, flags, nHits, nAdded, nIter, nMin, atofSector, atofLayer, atofComp;
         double x, y, z, px, py, pz, d0, phi0, p, z0, theta, cost;
+        double pDedx = Double.NaN, sigPDedx = Double.NaN;
         final double[] cov = new double[15];
 
         /** row of a fit result: state, momentum and covariance only for status 0 (NaN otherwise). */
@@ -614,6 +735,7 @@ final class GFitEngineAdapter {
             w.flags = r.flags | flags;
             w.cost = r.status == 2 || r.status == 4 ? Double.NaN : r.cost;
             w.nHits = r.nh; w.nAdded = added; w.nIter = r.niter; w.nMin = r.nmin;
+            w.pDedx = 1000.0 * r.pDedx; w.sigPDedx = 1000.0 * r.sigPDedx;      // GeV to MeV as p; NaN unless gfitDedx
             w.atofSector = atof[0]; w.atofLayer = atof[1]; w.atofComp = atof[2];
             if (r.status != 0) {
                 w.x = w.y = w.z = w.px = w.py = w.pz = w.d0 = w.phi0 = w.p = w.z0 = w.theta = Double.NaN;
@@ -673,6 +795,7 @@ final class GFitEngineAdapter {
             b.setShort("n_iter", k, (short) nIter); b.setShort("n_min", k, (short) nMin);
             b.setByte("atof_sector", k, (byte) atofSector); b.setByte("atof_layer", k, (byte) atofLayer);
             b.setByte("atof_component", k, (byte) atofComp);
+            b.setFloat("p_dedx", k, (float) pDedx); b.setFloat("sig_p_dedx", k, (float) sigPDedx);
         }
     }
 }

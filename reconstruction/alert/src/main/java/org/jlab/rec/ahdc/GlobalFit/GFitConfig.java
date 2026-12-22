@@ -55,6 +55,10 @@ public final class GFitConfig {
 	private double cleanPullCut = 0.0, cleanResMax = 0.0, cleanDpedMin = -45.0, cleanDpedMax = 95.0, maxRmsPull = 0.0;
 	private int minCleanHits = 0, minCleanHitsNoWedge = 0;
 	private double promptTwin = 1.0;
+	// ATOF time term and dE/dx term, both off by default
+	private boolean timeOn = false, dedxOn = false;
+	/** wedge candidate window [ATOF rows] and |time - predicted time - off| cut [ns] of the attach, used by the time term only. */
+	private double wedgeWinRowsTime = AtofTerm.WIN_ROWS, attachTwinTime = 1e9;
 
 	private GFitConfig() {}
 
@@ -76,6 +80,7 @@ public final class GFitConfig {
 		c.cleanPullCut = cleanPullCut; c.cleanResMax = cleanResMax; c.cleanDpedMin = cleanDpedMin; c.cleanDpedMax = cleanDpedMax;
 		c.minCleanHits = minCleanHits; c.minCleanHitsNoWedge = minCleanHitsNoWedge; c.maxRmsPull = maxRmsPull;
 		c.promptTwin = promptTwin;
+		c.timeOn = timeOn; c.dedxOn = dedxOn; c.wedgeWinRowsTime = wedgeWinRowsTime; c.attachTwinTime = attachTwinTime;
 		return c;
 	}
 
@@ -95,6 +100,8 @@ public final class GFitConfig {
 		c.barCrosstalkVeto = true;
 		c.tWinOverride = 1.3;
 		c.wedgeWinRows = 6.0;
+		c.wedgeWinRowsTime = 4.0;
+		c.attachTwinTime = 15.0;
 		c.irlsPullCut = 2.4;
 		c.irlsNDrop = 2;
 		c.irlsMinKeep = 4;
@@ -123,6 +130,8 @@ public final class GFitConfig {
 		c.barCrosstalkVeto = true;
 		c.tWinOverride = 1.3;
 		c.wedgeWinRows = 6.0;
+		c.wedgeWinRowsTime = 4.0;
+		c.attachTwinTime = 15.0;
 		c.reattachAfterFit = false;
 		c.irlsPullCut = 0.0;
 		c.irlsWft2PullCut = 0.0;
@@ -148,6 +157,13 @@ public final class GFitConfig {
 	/** whether ATOF bank times already have REC::Event.startTime subtracted (false in legacy inputs, true for ATOFEngine UseStartTime=true). */
 	public GFitConfig withAtofTimeHasStartSub(boolean hasSub) { GFitConfig c = copy(); c.atofTimeHasStartSub = hasSub; return c; }
 
+	/** ATOF time term and dE/dx term switches. */
+	public GFitConfig withSwitches(boolean time, boolean dedx) { GFitConfig c = copy(); c.timeOn = time; c.dedxOn = dedx; return c; }
+
+	public boolean timeOn() { return timeOn; }
+	public boolean dedxOn() { return dedxOn; }
+	public double wedgeWinRowsTime() { return wedgeWinRowsTime; }
+	public double attachTwinTime() { return attachTwinTime; }
 	public double bz() { return bz; }
 	public double beamX() { return beamX; }
 	public double beamY() { return beamY; }

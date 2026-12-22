@@ -109,6 +109,8 @@ public final class GFitWorkspace {
 
 	/** active post-IRLS track fed to {@link HitRecovery#recover}, and intercept/assoc scratch for HR reattach and quality summary. */
 	GFitTrack lastTrack;
+	/** dE/dx scratch of this thread, created by {@link SwitchedFit} on its first track with the dE/dx switch on (null otherwise). */
+	SwitchedFit.Scratch sw;
 	final double[] wireRec = new double[20], qualAssoc = new double[4];
 
 	public GFitWorkspace(int maxHits) {

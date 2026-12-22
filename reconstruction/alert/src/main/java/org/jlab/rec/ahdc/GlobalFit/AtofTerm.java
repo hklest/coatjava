@@ -169,7 +169,9 @@ public final class AtofTerm {
 		if (!(w > 0.0)) return 0.0;
 		boolean bar = L == 0;
 		double eta = bar ? par[P_ETAB] : par[P_ETAW];
-		double rho = bar ? par[P_RHOB] : par[P_RHOW];
+		boolean ton = !bar && par[P_TON] > 0.5;
+		double tWin = st.tWinOverride > 0.0 ? st.tWinOverride : par[P_TWIN];
+		double rho = bar ? par[P_RHOB] : (ton ? par[P_RHOW] / (2.0 * tWin) : par[P_RHOW]);
 		double S = 0.0;
 		final double[] Sx = st.Sx, Sxx = st.Sxx;
 		for (int i = 0; i < 3; i++) Sx[i] = 0.0;
@@ -195,8 +197,16 @@ public final class AtofTerm {
 				dp = wrap(st.cphi[c] - x[0] - par[P_WPOFF]);
 				boxg(dp, par[P_ROWW], par[P_WPSIG], fp);
 			}
-			double ft = 1.0, ft1 = 0.0, ft2 = 0.0;      // the time weight is frozen: its x-derivatives are 0 (kept as terms so a non-finite fz, fp still gives NaN)
+			double ft = 1.0, ft1 = 0.0, ft2 = 0.0;      // without the time term the weight is frozen: its x-derivatives are 0 (kept as terms so a non-finite fz, fp still gives NaN)
 			if (!bar && par[P_TASSOC] > 0.5 && Double.isFinite(st.ct[c])) ft = st.ct[c];
+			if (ton) {      // time pdf of the residual; flat for a wedge without a finite time
+				if (Double.isFinite(st.ct[c])) {
+					tpdf(st.ct[c] - x[2], par, st, st.tp3);
+					ft = st.tp3[0]; ft1 = st.tp3[1]; ft2 = st.tp3[2];
+				} else {
+					ft = 1.0 / (2.0 * tWin);
+				}
+			}
 			double gz = -fz[1], gp = -fp[1], gt = -ft1;
 			double Lc = fz[0] * fp[0] * ft;
 			S += Lc;
@@ -378,6 +388,8 @@ public final class AtofTerm {
 	 * scale (recalOffset/recalScale: 60 values, null = none) and, when par[P_TASSOC] is on, the frozen
 	 * wedge weight 2 t_win pdf_t(t_c - t_pred(seed) - off) (1 for bar rows, an unreached seed layer or a non-finite time);
 	 * otherwise ct is the time - start. bankTimes selects the bank times instead of the final ones; a NaN start time gives a NaN ct.
+	 * With par[P_TON] (the time table, {@link AtofPositionTable#withTime}) the times are {@code ev.aTime} (corrected wedge time,
+	 * bank time for bars) and bankTimes is ignored.
 	 */
 	public static void attach(GFitTrack t, GFitEvent ev, double[] par, double[] recalOffset, double[] recalScale,
 			boolean bankTimes, Propagator prop, GFitWorkspace ws, TrackState st) {
@@ -409,9 +421,11 @@ public final class AtofTerm {
 		st.atofTaper = taper;
 		st.tWinOverride = tWinCfg;
 		final int na = ev.nAtof();
-		final double[] times = bankTimes ? ev.tBank : ev.tFinal;
+		final boolean timeFit = par[P_TON] > 0.5;
+		final double[] times = (timeFit && ev.aTime != null) ? ev.aTime : (bankTimes ? ev.tBank : ev.tFinal);
 		final double bwin = WIN_ROWS * ROW;
-		final double wwin = (cfg != null ? cfg.wedgeWinRows() : WIN_ROWS) * ROW;
+		final double wwin = (cfg != null ? (timeFit ? cfg.wedgeWinRowsTime() : cfg.wedgeWinRows()) : WIN_ROWS) * ROW;
+		final double attachTwin = cfg != null && timeFit ? cfg.attachTwinTime() : 1e9;
 		final double tWinEff = tWinCfg > 0.0 ? tWinCfg : par[P_TWIN];
 		final double c0bar = (((int) rec[7]) & 1) != 0 ? rec[0] : pl;
 		final double c0wed = (((int) rec[15]) & 1) != 0 ? rec[8] : pl;
@@ -430,6 +444,9 @@ public final class AtofTerm {
 			if (dph <= NONE_ROWS * ROW + 1e-9) none = 0;
 			if (!(dph <= (bar ? bwin : wwin) + 1e-9)) continue;
 			double time = timeSinceStart(times[r], ev);
+			if (!bar && reached && Double.isFinite(ev.startTime) && attachTwin < 1e8) {      // time term: wedge near the predicted time only
+				if (!Double.isFinite(time) || Math.abs(time - tp - par[P_TOFF]) > attachTwin) continue;
+			}
 			st.grow(n + 1);
 			double zz = ev.az[r] + 0.0;      // + 0.0 turns -0.0 into +0.0
 			if (recalOffset != null && bar) {
@@ -528,6 +545,12 @@ public final class AtofTerm {
 	public static double timeSinceStart(double time, GFitEvent ev) {
 		if (!Double.isFinite(ev.startTime)) return Double.NaN;
 		return ev.atofTimeHasStartSub ? time : time - ev.startTime;
+	}
+
+	/** true when a wedge candidate of st has a finite time - start (flag 256 of the time fit). */
+	static boolean anyWedgeTime(TrackState st) {
+		for (int c = 0; c < st.ncand; c++) if (st.cbar[c] == 0 && Double.isFinite(st.ct[c])) return true;
+		return false;
 	}
 
 	private static double pdfTime(double r, double[] par, TrackState st) {

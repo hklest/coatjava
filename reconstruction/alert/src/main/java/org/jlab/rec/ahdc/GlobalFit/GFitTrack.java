@@ -12,6 +12,8 @@ public final class GFitTrack {
 	public final int[] hism, hcls, hrow;
 	/** seed of the track: phi [rad], p [GeV], theta [rad], z [mm]. */
 	public final double seedPhi, seedP, seedTheta, seedZ;
+	/** per hit AHDC::adc ADC and pedestal (index like hg), set by the caller only when the dE/dx switch is on; null otherwise. */
+	public double[] hAdc, hPed;
 	/** optional per-hit waveform type and baseline-subtracted pedestal delta (null when unavailable), read by the outlier pruning and the quality gate. */
 	public int[] hwft;
 	public double[] hdped;

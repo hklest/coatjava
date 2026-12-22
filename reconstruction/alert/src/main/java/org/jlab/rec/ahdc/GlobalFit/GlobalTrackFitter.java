@@ -170,6 +170,8 @@ public final class GlobalTrackFitter {
 		if (dropped == 0) return cur;
 		int[] hg = new int[kept], hism = new int[kept], hcls = new int[kept], hrow = new int[kept];
 		double[] hm = new double[kept], hsig = new double[kept], hh = new double[kept];
+		double[] hadc = cur.hAdc != null ? new double[kept] : null;
+		double[] hped = cur.hPed != null ? new double[kept] : null;
 		int[] hwft = cur.hwft != null ? new int[kept] : null;
 		double[] hdped = cur.hdped != null ? new double[kept] : null;
 		int q = 0;
@@ -177,12 +179,14 @@ public final class GlobalTrackFitter {
 			if (!keep[i]) continue;
 			hg[q] = cur.hg[i]; hm[q] = cur.hm[i]; hsig[q] = cur.hsig[i]; hh[q] = cur.hh[i];
 			hism[q] = cur.hism[i]; hcls[q] = cur.hcls[i]; hrow[q] = cur.hrow[i];
+			if (hadc != null) hadc[q] = cur.hAdc[i];
+			if (hped != null) hped[q] = cur.hPed[i];
 			if (hwft != null) hwft[q] = cur.hwft[i];
 			if (hdped != null) hdped[q] = cur.hdped[i];
 			q++;
 		}
 		GFitTrack outTrack = new GFitTrack(cur.trackid, hg, hm, hsig, hh, hism, hcls, hrow, cur.seedPhi, cur.seedP, cur.seedTheta, cur.seedZ);
-		outTrack.hwft = hwft; outTrack.hdped = hdped;
+		outTrack.hAdc = hadc; outTrack.hPed = hped; outTrack.hwft = hwft; outTrack.hdped = hdped;
 		return outTrack;
 	}
 
@@ -230,7 +234,7 @@ public final class GlobalTrackFitter {
 			int c = (int) ws.qualAssoc[3];
 			if (ws.qualAssoc[2] > 0.5 && c >= 0) {
 				double[] par = ws.atof.par;
-				double[] times = bankTimes ? ev.tBank : ev.tFinal;
+				double[] times = (par[AtofTerm.P_TON] > 0.5 && ev.aTime != null) ? ev.aTime : (bankTimes ? ev.tBank : ev.tFinal);
 				double tPred = par[AtofTerm.P_TMODE] > 0.5 ? ws.wireRec[11] : ws.wireRec[10];
 				double tStart = AtofTerm.timeSinceStart(times[ws.atof.crow[c]], ev);
 				if (finite(tStart) && Math.abs(tStart - tPred - par[AtofTerm.P_TOFF]) < cfg.promptTwin()) promptMatch = true;
@@ -424,6 +428,7 @@ public final class GlobalTrackFitter {
 		double p = Math.exp(u[2]), thd = u[4] * 180 / Math.PI;
 		if (p < 0.12 || p > 1.0 || thd < 30 || thd > 150) flags |= 2;
 		if (atofOn && ws.atof.fnone == 1) flags |= 32;      // ATOF_NONE
+		if (cfg.timeOn() && atofOn && ws.atof.par[AtofTerm.P_TON] > 0.5 && AtofTerm.anyWedgeTime(ws.atof)) flags |= 256;      // time term used
 		int st = conv ? 0 : 1;
 		boolean usedBad = false;
 		for (int k = 0; k < nh; k++) if (ws.lkind[k] != 2 && (ws.PF[k] & 1) == 1) usedBad = true;

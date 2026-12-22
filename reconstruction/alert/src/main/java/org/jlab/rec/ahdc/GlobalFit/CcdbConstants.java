@@ -16,12 +16,30 @@ import org.jlab.utils.groups.IndexedTable;
  * <p>
  * The two ATOF tables are optional. Without gfit_position the ATOF term contributes nothing (response eta_w = eta_b = 0,
  * all other values 1, as a present table with those values); without gfit_bar_z, or for a bar
- * with no row in it, the bar recalibration has offset 0 and scale 1. A value asked for from the beam table when the source does not have it (null) throws {@link MissingTableException}.
+ * with no row in it, the bar recalibration has offset 0 and scale 1. A value asked for from the beam table, or from a table of
+ * the time or dE/dx term, when the source does not have it (null) throws {@link MissingTableException}.
  */
 public final class CcdbConstants implements GFitConstants {
 
 	public static final String BEAM = "/geometry/beam/position", BEAM_OFFSET = "/geometry/alert/ahdc/beam_offset",
 		ATOF_POSITION = "/calibration/alert/atof/gfit_position", ATOF_BAR_Z = "/calibration/alert/atof/gfit_bar_z";
+
+	/** tables of the ATOF time term; time_offsets is the official one of the ATOF engine, depth {@link #TIME_OFFSETS_DEPTH}. */
+	public static final String TIME_KEYS = "/calibration/alert/atof/gfit_time_keys", TIME_CHANNEL = "/calibration/alert/atof/gfit_time_channel",
+		TIME_WALK = "/calibration/alert/atof/gfit_time_walk", TIME_OFFSETS = "/calibration/alert/atof/time_offsets";
+	/** depth of {@link #TIME_OFFSETS} (sector, layer, component, order). */
+	public static final int TIME_OFFSETS_DEPTH = 4;
+	/** tables of the dE/dx term, in the order {@link #dedx} reads them. */
+	static final String[] DEDX_TABLES = {"/calibration/alert/ahdc/gfit_dedx", "/calibration/alert/ahdc/gfit_dedx_offset",
+		"/calibration/alert/ahdc/gfit_dedx_toy", "/calibration/alert/ahdc/gfit_dedx_pdf", "/calibration/alert/ahdc/gfit_dedx_classvar"};
+
+	/** the tables of the time and dE/dx terms that are not in the official CCDB. */
+	public static List<String> switchTables(boolean time, boolean dedx) {
+		List<String> m = new ArrayList<>();
+		if (time) m.addAll(List.of(TIME_KEYS, TIME_CHANNEL, TIME_WALK));
+		if (dedx) m.addAll(List.of(DEDX_TABLES));
+		return m;
+	}
 
 	private static final String[] BEAM_TABLES = {BEAM};
 
@@ -86,10 +104,92 @@ public final class CcdbConstants implements GFitConstants {
 		return AtofPositionTable.fromKeys(key, bz).withForceW(AlertTier1.on());
 	}
 
+	/** the tables of the ATOF time term that are missing for {@code run}; gfit_position is one, without it there is no ATOF term. */
+	public List<String> missingTimeTables(int run) {
+		List<String> m = new ArrayList<>();
+		for (String n : new String[] {ATOF_POSITION, TIME_KEYS, TIME_CHANNEL, TIME_WALK, TIME_OFFSETS})
+			if (source.table(run, n) == null) m.add(n);
+		return m;
+	}
+
 	/** column of gfit_position of a key of {@link AtofPositionTable#fromKeys}. */
 	private static String column(String key) {
 		if (key.equals("bz_off_wW")) return "bz_off";
 		if (key.startsWith("t_deployed_entry_")) return "t_" + key.substring("t_deployed_entry_".length());
 		return key;
+	}
+
+	private static final String[] TIME_COLUMNS = {"off", "s1", "s2", "f2", "mlate", "slate", "flate", "fbg"};
+
+	/** gfit_time_keys row (0, 0, half), columns off ... fbg: the row of the half that uses it. */
+	public SwitchConstants.TimeKeys timeKeys(int run, int half) {
+		IndexedTable t = tables(run, new String[] {TIME_KEYS})[0];
+		double[] v = new double[TIME_COLUMNS.length];
+		for (int i = 0; i < v.length; i++) v[i] = t.getDoubleValue(TIME_COLUMNS[i], 0, 0, half);
+		return new SwitchConstants.TimeKeys(v);
+	}
+
+	/**
+	 * gfit_time_channel (sector 0-14, layer 0-3, component 0-9; t0, p50), gfit_time_walk (0, 0, group; x0..x11, w0..w11) and
+	 * time_offsets (sector, layer, component, order 0; t0, extra1 = slope, extra2 = intercept). The gain group follows from
+	 * p50 (0 below 1200, 2 above 2800, else 1).
+	 */
+	public SwitchConstants.TimeChannels timeChannels(int run) {
+		IndexedTable[] t = tables(run, new String[] {TIME_CHANNEL, TIME_WALK, TIME_OFFSETS});
+		int n = SwitchConstants.NCH;
+		double[] t0 = new double[n], p50 = new double[n], dt0 = new double[n], slope = new double[n], icpt = new double[n];
+		int[] group = new int[n];
+		for (int s = 0; s < 15; s++)
+			for (int l = 0; l < 4; l++)
+				for (int c = 0; c < 10; c++) {
+					int ch = SwitchConstants.channel(s, l, c);
+					t0[ch] = t[0].getDoubleValue("t0", s, l, c);
+					p50[ch] = t[0].getDoubleValue("p50", s, l, c);
+					group[ch] = SwitchConstants.groupOf(p50[ch]);
+					dt0[ch] = t[2].getDoubleValue("t0", s, l, c, 0);
+					slope[ch] = t[2].getDoubleValue("extra1", s, l, c, 0);
+					icpt[ch] = t[2].getDoubleValue("extra2", s, l, c, 0);
+				}
+		double[][] wx = new double[SwitchConstants.NGROUP][SwitchConstants.NNODE], ww = new double[SwitchConstants.NGROUP][SwitchConstants.NNODE];
+		for (int g = 0; g < SwitchConstants.NGROUP; g++)
+			for (int k = 0; k < SwitchConstants.NNODE; k++) {
+				wx[g][k] = t[1].getDoubleValue("x" + k, 0, 0, g);
+				ww[g][k] = t[1].getDoubleValue("w" + k, 0, 0, g);
+			}
+		return new SwitchConstants.TimeChannels(t0, p50, group, wx, ww, dt0, slope, icpt);
+	}
+
+	private static final String[] F3_COLUMNS = {"gain_21", "gain_22", "gain_31", "gain_32", "gain_41", "gain_42", "gain_51", "doca_per_mm", "ped_per_50", "path_exp"};
+
+	/**
+	 * the dE/dx constants of the five {@link #DEDX_TABLES}: gfit_dedx row (0, 0, half) (a, g, lnc_ref, lnc
+	 * and the run-wide values are read from half 0; F3 and f3_norm per half, the half that uses them, never swapped),
+	 * gfit_dedx_offset (0, li, 0), gfit_dedx_toy (half, n, k; bg, tau, sig), gfit_dedx_pdf (half, n, iz) and gfit_dedx_classvar
+	 * (half, prompt, class), the class variance. The z grid is the fixed linspace(-6, 10, 321); n = 0 rows are zeros.
+	 */
+	public SwitchConstants.DedxConstants dedx(int run) {
+		IndexedTable[] t = tables(run, DEDX_TABLES);
+		int nn = SwitchConstants.DX_NN, nbg = SwitchConstants.DX_NBG, nz = SwitchConstants.DX_NZ;
+		double[] offset = new double[SwitchConstants.DX_NLAYER], f3Norm = new double[2], toyBg = new double[nbg], zgrid = new double[nz];
+		double[][] f3 = new double[2][SwitchConstants.DX_NF3];
+		double[][][] tau = new double[2][nn][nbg], sig = new double[2][nn][nbg], pdf = new double[2][nn][nz - 1], cv = new double[2][2][3];
+		for (int li = 0; li < offset.length; li++) offset[li] = t[1].getDoubleValue("offset", 0, li, 0);
+		for (int h = 0; h < 2; h++) {
+			f3Norm[h] = t[0].getDoubleValue("f3_norm", 0, 0, h);
+			for (int i = 0; i < F3_COLUMNS.length; i++) f3[h][i] = t[0].getDoubleValue(F3_COLUMNS[i], 0, 0, h);
+			for (int n = 0; n < nn; n++) {
+				for (int k = 0; k < nbg; k++) {
+					tau[h][n][k] = t[2].getDoubleValue("tau", h, n, k);
+					sig[h][n][k] = t[2].getDoubleValue("sig", h, n, k);
+				}
+				for (int iz = 0; iz < nz - 1; iz++) pdf[h][n][iz] = t[3].getDoubleValue("pdf", h, n, iz);
+			}
+			for (int w = 0; w < 2; w++)
+				for (int c = 0; c < 3; c++) cv[h][w][c] = t[4].getDoubleValue("var", h, w, c);
+		}
+		for (int k = 0; k < nbg; k++) toyBg[k] = t[2].getDoubleValue("bg", 0, nn - 1, k);
+		for (int k = 0; k < nz; k++) zgrid[k] = k == nz - 1 ? 10.0 : -6.0 + k * 0.05;
+		return new SwitchConstants.DedxConstants(t[0].getDoubleValue("a", 0, 0, 0), t[0].getDoubleValue("g", 0, 0, 0),
+			t[0].getDoubleValue("lnc_ref", 0, 0, 0), t[0].getDoubleValue("lnc", 0, 0, 0), offset, f3, f3Norm, toyBg, tau, sig, zgrid, pdf, cv);
 	}
 }

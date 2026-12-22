@@ -23,6 +23,12 @@ public final class GFitResult {
 	/** tag-blind wire-hit quality summary: clean wire hit count and RMS standardized residual pull (NaN unless status == 0). */
 	public int nCleanHits;
 	public double rmsPull = Double.NaN;
+	/**
+	 * outputs of the dE/dx step (set by {@link SwitchedFit} after the fit, never part of the fit): combined p and sigma_p,
+	 * hits used. NaN / 0 after {@link #clear()} and when the switch is off.
+	 */
+	public double pDedx = Double.NaN, sigPDedx = Double.NaN;
+	public int dedxN;
 
 	public GFitResult(int maxHits) {
 		int n = maxHits + GFitConfig.NADD;
@@ -37,6 +43,7 @@ public final class GFitResult {
 		Arrays.fill(hitD, 0.0); Arrays.fill(hitS, 0.0); Arrays.fill(hitL, 0.0);
 		Arrays.fill(hitKind, 0); Arrays.fill(hitRow, 0); Arrays.fill(hitWire, 0);
 		nCleanHits = 0; rmsPull = Double.NaN;
+		pDedx = Double.NaN; sigPDedx = Double.NaN; dedxN = 0;
 	}
 
 	/** all fields of src into this result (same capacity). */
@@ -49,6 +56,8 @@ public final class GFitResult {
 		System.arraycopy(src.hitL, 0, hitL, 0, hitL.length); System.arraycopy(src.hitKind, 0, hitKind, 0, hitKind.length);
 		System.arraycopy(src.hitRow, 0, hitRow, 0, hitRow.length); System.arraycopy(src.hitWire, 0, hitWire, 0, hitWire.length);
 		nCleanHits = src.nCleanHits; rmsPull = src.rmsPull;
+		pDedx = src.pDedx; sigPDedx = src.sigPDedx;
+		dedxN = src.dedxN;
 	}
 
 	/** momentum [GeV]. */

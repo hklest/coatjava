@@ -414,11 +414,15 @@ public class GFitEngineAdapterTest {
         DataBank b = event.createBank("AHDC::gtrack", 2);
         GFitResult r = new GFitResult(10);
         new Stub().fit(stubTrack(1), null, true, null, r);
+        r.pDedx = 0.24;
+        r.sigPDedx = 0.012;
         GFitEngineAdapter.Row.of(5, r, 64, 2, new int[] {3, 1, 4}, new double[] {-1.05, 0.0}).write(b, 0);
         r.status = 1;
+        r.pDedx = r.sigPDedx = Double.NaN;
         GFitEngineAdapter.Row.of(6, r, 0, 0, new int[] {-1, -1, -1}, new double[2]).write(b, 1);
         String[] names = {"trackid", "status", "flags", "x", "y", "z", "px", "py", "pz", "d0", "phi0", "p", "z0", "theta", "cost",
-            "n_hits", "n_added", "n_iter", "n_min", "atof_sector", "atof_layer", "atof_component"};
+            "n_hits", "n_added", "n_iter", "n_min", "atof_sector", "atof_layer", "atof_component",
+            "p_dedx", "sig_p_dedx"};
         for (String n : names) assertTrue(n, b.getDescriptor().hasEntry(n));
         for (String n : GFitEngineAdapter.Row.COV) assertTrue(n, b.getDescriptor().hasEntry(n));
         assertEquals(5, b.getInt("trackid", 0));
@@ -431,5 +435,9 @@ public class GFitEngineAdapterTest {
         assertEquals(1, b.getByte("status", 1));
         assertTrue(Float.isNaN(b.getFloat("p", 1)));
         assertEquals(-1, b.getByte("atof_sector", 1));
+        assertEquals(240.0f, b.getFloat("p_dedx", 0), 1e-3);
+        assertEquals(12.0f, b.getFloat("sig_p_dedx", 0), 1e-3);
+        assertTrue(Float.isNaN(b.getFloat("p_dedx", 1)));
+        assertTrue(Float.isNaN(b.getFloat("sig_p_dedx", 1)));
     }
 }
