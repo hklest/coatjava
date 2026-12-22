@@ -113,7 +113,7 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  * its AHDC::gtrack row has status 5, flag 4096 and the Kalman-filter state. With the master key on, the fit uses the
  * high-rate configuration, or the low-rate one while the running mean of ATOF wedges per event is below 14; the mean counts the
  * events with tracks of the run processed so far, so the choice depends on the processing order. With the
- * key off it is the stock fit. The fit is for protons only, with the energy loss of a hydrogen gas target. With {@code useStatusTable: "true"}
+ * key off it is the stock fit. The fit is for protons only unless {@code gfitSpecies} is set, with the energy loss of a hydrogen gas target. With {@code useStatusTable: "true"}
  * in the global section, the recovery also leaves out the AHDC channels that the status table masks.
  *
  * With {@code gfitTime: "true"} the fit adds the ATOF wedge time to its cost and needs the CCDB tables /calibration/alert/atof/gfit_time_keys,
