@@ -539,7 +539,7 @@
       }, {
         "name": "flags",
         "type": "S",
-        "info": "bit flags: 1 second minimum within cost 1, 2 p or theta outside the start grid, 4 covariance from the Gauss-Newton Hessian, 8 a hit flip won, 32 no ATOF row near the seed, 64 no electron vertex or a Forward Tagger electron (z prior off), 128 seed from helix fit, 1024 failed high-rate clean-hit quality cuts, 4096 not fitted (gfitMinHits), Kalman-filter state, 8192 no ATOF position parameters in CCDB, fit without the ATOF term"
+        "info": "bit flags: 1 second minimum within cost 1, 2 p or theta outside the start grid, 4 covariance from the Gauss-Newton Hessian, 8 a hit flip won, 32 no ATOF row near the seed, 64 no electron vertex or a Forward Tagger electron (z prior off), 128 seed from helix fit, 1024 failed high-rate clean-hit quality cuts, 4096 not fitted (gfitMinHits), Kalman-filter state, 8192 no ATOF position parameters in CCDB, fit without the ATOF term, 16384 rescued (gfitRescue): fewer hits than gfitMinHits, completed with pool rows on the Kalman-filter trajectory and fitted"
       }, {
         "name": "x",
         "type": "F",

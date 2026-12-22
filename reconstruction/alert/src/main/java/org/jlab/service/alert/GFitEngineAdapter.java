@@ -34,6 +34,7 @@ import org.jlab.rec.ahdc.GlobalFit.GFitWorkspace;
 import org.jlab.rec.ahdc.GlobalFit.GlobalTrackFitter;
 import org.jlab.rec.ahdc.GlobalFit.HelixModel;
 import org.jlab.rec.ahdc.GlobalFit.HitRecovery;
+import org.jlab.rec.ahdc.GlobalFit.HitTerm;
 import org.jlab.rec.ahdc.GlobalFit.MaterialStack;
 import org.jlab.rec.ahdc.GlobalFit.Propagator;
 import org.jlab.rec.ahdc.GlobalFit.RecoveryPool;
@@ -79,6 +80,8 @@ class GFitEngineAdapter {
     static final int FLAG_NO_ATOF_TERM = 8192;
     /** gfitMinHits: AHDC::gtrack row of a track with fewer fit hits than the minimum, not fitted: status 5 with the Kalman-filter state, flag 4096. */
     static final int STATUS_KF_ONLY = 5, FLAG_KF_ONLY = 4096;
+    /** gfitRescue: a track that had fewer fit hits than the minimum and was fitted after adding hits from the pool. */
+    static final int FLAG_RESCUED = 16384;
     /** mean raw ATOF wedges per event below which the automatic regime selects the low-rate fit configuration. */
     static final double WEDGES_THRESH = 14.0;
     /** field grid: rho 0-120 mm, z_map -400-400 mm, 5 mm steps. */
@@ -92,6 +95,8 @@ class GFitEngineAdapter {
     private final boolean recovery;
     /** no global fit for a track with fewer than minHits fit hits (YAML gfitMinHits), 0 = off. */
     private final int minHits;
+    /** complete and fit the tracks below minHits (YAML gfitRescue). */
+    private final boolean rescue;
     private volatile RunContext ctx;
     /** runs already reported (missing table or failure), to log once per run. */
     private final Set<Integer> reported = Collections.synchronizedSet(new HashSet<>());
@@ -104,6 +109,12 @@ class GFitEngineAdapter {
      * @param wallUm              target wall override [um], NaN = the default wall of the fit
      */
     GFitEngineAdapter(boolean recovery, GFitConfig.Regime regime, int minHits, double wallUm) {
+        this(recovery, regime, minHits, wallUm, false);
+    }
+
+    /** as above; rescue (YAML gfitRescue) completes the tracks below minHits from the pool, only with minHits above 0 and the recovery. */
+    GFitEngineAdapter(boolean recovery, GFitConfig.Regime regime, int minHits, double wallUm, boolean rescue) {
+        this.rescue = rescue && recovery && minHits > 0;
         this.regime = regime;
         this.minHits = minHits;
         GFitConfig c = config(regime);
@@ -385,6 +396,7 @@ class GFitEngineAdapter {
             }
             if (recovery) pool(ev, inTrack, activeCfg, c.t0, c.t2d, status, mc);
             fitTracks(activeFits, in, flags, ev, el != null, scratch.get(), rows, kfOnly);
+            if (rescue) rescueTracks(activeFits, in, flags, ev, el != null, scratch.get(), rows, kfOnly);
         }
         DataBank bank = event.createBank("AHDC::gtrack", rows.length);
         for (int k = 0; k < rows.length; k++) rows[k].write(bank, k);
@@ -571,6 +583,108 @@ class GFitEngineAdapter {
 
     private static boolean masked(IndexedTable status, int layer, int comp) {
         return status != null && status.hasEntry(1, layer, comp) && status.getIntValue("status", 1, layer, comp) != 0;
+    }
+
+    // ================================================================== rescue of tracks below gfitMinHits
+
+    /**
+     * gfitRescue, after the fits of all other tracks: each track kept out of the fit by gfitMinHits is given at most one pool row per
+     * AHDC layer without a hit of its own (see {@link #rescueScan}); a track that then has at least minHits hits is fitted and its row
+     * carries {@link #FLAG_RESCUED}, any other stays as it was. The rows stay in the pool; only the fit of the rescued track itself is
+     * not offered again the rows it has just taken.
+     */
+    void rescueTracks(Fits f, GFitTrack[] in, int[] flags, GFitEvent ev, boolean zPrior, Scratch s, Row[] rows, boolean[] kfOnly) {
+        for (int k = 0; k < in.length; k++) {
+            if (!kfOnly[k]) continue;
+            GFitTrack t = in[k];
+            int[] pick = rescueScan(f, ev, t, s);
+            int n = 0;
+            for (int q : pick) if (q >= 0) n++;
+            if (n == 0 || t.nHits() + n < minHits) continue;
+            in[k] = rescued(t, ev, pick, f.cfg, f.geo);
+            flags[k] |= FLAG_RESCUED;
+            boolean[] skip = new boolean[in.length];
+            Arrays.fill(skip, true);
+            skip[k] = false;
+            int[] layer = new int[pick.length];
+            for (int li = 0; li < pick.length; li++) if (pick[li] >= 0) { layer[li] = ev.pLi[pick[li]]; ev.pLi[pick[li]] = -1; }
+            try {
+                fitTracks(f, in, flags, ev, zPrior, s, rows, skip);
+            } finally {
+                for (int li = 0; li < pick.length; li++) if (pick[li] >= 0) ev.pLi[pick[li]] = layer[li];
+            }
+        }
+    }
+
+    /**
+     * Pool rows for the layers without a hit of the track t, on the trajectory of its Kalman-filter seed: per layer the crossing wire
+     * (smallest |d| among the wires of the layer), and of the pool rows within 3 wires of it the one with the smallest ||doca| - |d||,
+     * if that is within 3 sigma (sigma as in the recovery). Returns the pool index per layer, -1 for none (all -1 when the seed is not
+     * finite or cannot be propagated).
+     */
+    static int[] rescueScan(Fits f, GFitEvent ev, GFitTrack t, Scratch s) {
+        int[] out = new int[LAYERS.length];
+        Arrays.fill(out, -1);
+        if (!(Double.isFinite(t.seedPhi) && t.seedP > 0.03 && Double.isFinite(t.seedTheta) && Double.isFinite(t.seedZ))) return out;
+        s.ensure(t.nHits());
+        int nn;
+        try {
+            nn = f.prop.runSeed(t.seedPhi, t.seedP, t.seedTheta, t.seedZ, s.ws);
+        } catch (RuntimeException e) {
+            LOGGER.log(Level.FINE, "ALERT global fit rescue: seed of track " + t.trackid + " not propagated", e);
+            return out;
+        }
+        if (nn < 2) return out;
+        CellGeometry geo = f.geo;
+        double[] gs = new double[GFitWorkspace.NMAX], ds = new double[GFitWorkspace.NMAX], res = new double[11];
+        boolean[] has = new boolean[LAYERS.length];
+        for (int g : t.hg) has[geo.layerOf(g)] = true;
+        for (int li = 0; li < LAYERS.length; li++) {
+            if (has[li]) continue;
+            int lo = geo.layoff[li], nw = geo.layoff[li + 1] - lo, gstar = -1;
+            double dmin = Double.POSITIVE_INFINITY;
+            for (int g = lo; g < lo + nw; g++) {
+                HitTerm.pca1(s.ws.out, nn, geo.wo, geo.we, g, gs, ds, res);
+                if (Math.abs(res[0]) < dmin) { dmin = Math.abs(res[0]); gstar = g; }
+            }
+            if (gstar < 0) continue;
+            double best = Double.POSITIVE_INFINITY;
+            for (int q = 0; q < ev.nPool(); q++) {
+                if (ev.pLi[q] != li) continue;
+                int dw = Math.floorMod(ev.pG[q] - gstar + nw / 2, nw) - nw / 2;
+                if (Math.abs(dw) > 3) continue;
+                HitTerm.pca1(s.ws.out, nn, geo.wo, geo.we, ev.pG[q], gs, ds, res);
+                double r = Math.abs(ev.pDoca[q] - Math.abs(res[0]));
+                if (r <= 3.0 * sigma(f.cfg, ev.pAdc[q], ev.pTime[q]) && r < best) { best = r; out[li] = q; }
+            }
+        }
+        return out;
+    }
+
+    /** hit sigma of the recovery: errScale x the Kalman-filter error of the raw ADC. */
+    private static double sigma(GFitConfig cfg, int adc, double time) {
+        return cfg.errScale() * (cfg.safeKfError() ? HitRecovery.kfErrorSafe(adc, time) : HitRecovery.kfError(adc, time));
+    }
+
+    /** the track t with the pool rows of pick appended (smear class, sigma and half pitch as {@link #track}). */
+    static GFitTrack rescued(GFitTrack t, GFitEvent ev, int[] pick, GFitConfig cfg, CellGeometry geo) {
+        int n = t.nHits(), nt = n;
+        for (int q : pick) if (q >= 0) nt++;
+        int[] hg = Arrays.copyOf(t.hg, nt), hism = Arrays.copyOf(t.hism, nt), hcls = Arrays.copyOf(t.hcls, nt), hrow = Arrays.copyOf(t.hrow, nt);
+        double[] hm = Arrays.copyOf(t.hm, nt), hsig = Arrays.copyOf(t.hsig, nt), hh = Arrays.copyOf(t.hh, nt);
+        int[] hwft = t.hwft != null ? Arrays.copyOf(t.hwft, nt) : null;
+        for (int li = 0; li < pick.length; li++) {
+            int q = pick[li];
+            if (q < 0) continue;
+            double time = ev.pTime[q];
+            hg[n] = ev.pG[q]; hm[n] = ev.pDoca[q]; hism[n] = time < -20 ? 2 : time < 0 ? 1 : 0; hcls[n] = li; hrow[n] = ev.pEv[q];
+            hsig[n] = sigma(cfg, ev.pAdc[q], time); hh[n] = geo.half[ev.pG[q]];
+            if (hwft != null) hwft[n] = ev.pWf[q];
+            n++;
+        }
+        GFitTrack out = new GFitTrack(t.trackid, hg, hm, hsig, hh, hism, hcls, hrow, t.seedPhi, t.seedP, t.seedTheta, t.seedZ);
+        out.hwft = hwft;
+        return out;
     }
 
     // ================================================================== fit and rows

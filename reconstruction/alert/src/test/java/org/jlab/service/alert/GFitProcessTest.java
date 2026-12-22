@@ -44,6 +44,8 @@ public class GFitProcessTest {
     private final AlertDCDetector det = new AlertDCFactory().createDetectorCLAS(ZERO_CP);
     private final CellGeometry geo = GFitEngineAdapter.geometry(det);
     private final Map<String, IndexedTable> ccdb = new HashMap<>();
+    private int minHits = 0;
+    private boolean rescue = false, recovery = true;
     private double[] doca;
     private int[] layer, wire;
 
@@ -133,7 +135,7 @@ public class GFitProcessTest {
         kf.setFloat("py", 0, (float) (1.1 * P * Math.sin(THETA) * Math.sin(PHI + 0.03)));
         kf.setFloat("pz", 0, (float) (1.1 * P * Math.cos(THETA)));
         kf.setFloat("z", 0, (float) Z);
-        GFitEngineAdapter a = new GFitEngineAdapter(true, GFitConfig.Regime.HIGH, 0, Double.NaN) {
+        GFitEngineAdapter a = new GFitEngineAdapter(recovery, GFitConfig.Regime.HIGH, minHits, Double.NaN, rescue) {
             @Override
             FieldGrid field(double shift) {
                 int n = FIELD_NR * FIELD_NZ;
@@ -179,6 +181,31 @@ public class GFitProcessTest {
         DataBank g = gtrack(event(false, -2000, -36), false, -5, -36, status);
         assertEquals(0, g.getByte("status", 0));
         assertEquals(0, g.getShort("n_added", 0));
+    }
+
+    /** gfitRescue: a track below gfitMinHits is completed from the pool and fitted; not without the key, the recovery or a usable channel. */
+    @Test
+    public void rescueCompletesATrackBelowMinHits() {
+        setUpTrack(-5);
+        minHits = 8;
+        DataBank g = gtrack(event(false, -2000, -36), false, -5, -36, null);
+        assertEquals(GFitEngineAdapter.STATUS_KF_ONLY, g.getByte("status", 0));
+        rescue = true;
+        g = gtrack(event(false, -2000, -36), false, -5, -36, null);
+        assertEquals(0, g.getByte("status", 0));
+        assertEquals(GFitEngineAdapter.FLAG_RESCUED, g.getShort("flags", 0) & (GFitEngineAdapter.FLAG_RESCUED | GFitEngineAdapter.FLAG_KF_ONLY));
+        assertEquals(8, g.getShort("n_hits", 0));
+        assertEquals(0, g.getShort("n_added", 0));
+        assertEquals(P, p(g), 0.1 * P);
+        IndexedTable status = new IndexedTable(3, "status/I");
+        status.addEntry(1, layer[LEFT_OUT], wire[LEFT_OUT]);
+        status.setIntValue(3, "status", 1, layer[LEFT_OUT], wire[LEFT_OUT]);
+        g = gtrack(event(false, -2000, -36), false, -5, -36, status);
+        assertEquals(GFitEngineAdapter.STATUS_KF_ONLY, g.getByte("status", 0));
+        assertEquals(0, g.getShort("flags", 0) & GFitEngineAdapter.FLAG_RESCUED);
+        recovery = false;
+        g = gtrack(event(false, -2000, -36), false, -5, -36, null);
+        assertEquals(GFitEngineAdapter.STATUS_KF_ONLY, g.getByte("status", 0));
     }
 
     /** a Forward Tagger electron gives no z prior: a wrong vz of it does not move the track. */
