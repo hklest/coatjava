@@ -62,6 +62,23 @@ public class KalmanFilter {
 		beamY = yMm;
 	}
 
+	// ceiling of the transverse momentum of the wire seed, MeV
+	private double seedPtMax = 900;
+	// Kapton target wall of the propagation, um; NaN = the default of the Propagator
+	private double wallUm = Double.NaN;
+
+	/** Sets the ceiling of the transverse momentum of the wire seed (MeV, above 80). */
+	public void set_seed_pt_max(double ptMax) {this.seedPtMax = ptMax;}
+
+	/** Sets the Kapton target wall thickness of the fit and of the propagation after it (um, above 0). */
+	public void set_wall(double um) {this.wallUm = um;}
+
+	private Propagator newPropagator(RungeKutta4 rk4) {
+		Propagator propagator = new Propagator(rk4);
+		if (!Double.isNaN(wallUm)) propagator.set_wall(wallUm);
+		return propagator;
+	}
+
 	HashMap<String, Material> materialHashMap = MaterialMap.generateMaterials();
 
 	private PDGParticle particle;
@@ -109,7 +126,7 @@ public class KalmanFilter {
 			
 			    /// Initialize propagator
 			    RungeKutta4 RK4        = new RungeKutta4(particle, numberOfVariables, B);
-			    Propagator  propagator = new Propagator(RK4);
+			    Propagator  propagator = newPropagator(RK4);
 
 			    /// Initialization of the Kalman Fitter
 			    RealVector initialStateEstimate   = new ArrayRealVector(y);
@@ -172,7 +189,7 @@ public class KalmanFilter {
 				track.setErrorCovarianceMatrix(TrackFitter.getErrorCovarianceMatrix());
 
 			    /// Post fit propagation (no correction)
-			    KFitter PostFitPropagator = new KFitter(TrackFitter.getStateEstimationVector(), initialErrorCovariance, new Propagator(RK4), materialHashMap);
+			    KFitter PostFitPropagator = new KFitter(TrackFitter.getStateEstimationVector(), initialErrorCovariance, newPropagator(RK4), materialHashMap);
 
 				// Forward propagation in AHDC
 			    for (Hit hit : AHDC_hits) {
@@ -371,7 +388,7 @@ public class KalmanFilter {
 		// a proton (q > 0) bends clockwise in Bz > 0: phi decreases with r. Wrong-sign or tiny slopes mean the
 		// curvature is unmeasured at this stage, so start stiff and let the fit find it.
 		double R = bestSlope * Math.signum(magfield) < 0 ? 1 / (2 * Math.abs(bestSlope)) : 200;
-		double pt = Math.max(80, Math.min(900, 0.03 * Math.abs(magfield) * R)); // MeV, R in mm
+		double pt = Math.max(80, Math.min(seedPtMax, 0.03 * Math.abs(magfield) * R)); // MeV, R in mm
 		return new ArrayRealVector(new double[]{beamX, beamY, bestZ0, pt * Math.cos(bestPhi0), pt * Math.sin(bestPhi0), pt * bestCot});
 	}
 

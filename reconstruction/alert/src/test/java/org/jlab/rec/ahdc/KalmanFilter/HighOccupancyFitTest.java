@@ -151,6 +151,44 @@ public class HighOccupancyFitTest {
         }
     }
 
+    @Test
+    public void wireSeedPtCeiling() {
+        ArrayList<Hit> hits = hits(200, 1.4, 2.6, 20, FIELD);
+        RealVector s = filter().wireSeed(hits, FIELD);
+        double pt = Math.hypot(s.getEntry(3), s.getEntry(4));
+        assertTrue(pt > 120 && pt <= 900);
+        KalmanFilter kf = filter();
+        kf.set_seed_pt_max(100);
+        RealVector capped = kf.wireSeed(hits, FIELD);
+        assertEquals(100, Math.hypot(capped.getEntry(3), capped.getEntry(4)), 1e-9);
+    }
+
+    /** The wall changes the fit, and the propagation after the fit that gives p_drift crosses the same wall. */
+    @Test
+    public void targetWallOfTheFitAndOfThePostFitPropagation() throws Exception {
+        ArrayList<Track> fitted = new ArrayList<>();
+        for (double wall : new double[] {Double.NaN, 60, 500, 1e-6}) {
+            Track t = track(hits(200, 1.4, 2.6, 20, FIELD), 20);
+            KalmanFilter kf = filter();
+            if (!Double.isNaN(wall)) kf.set_wall(wall);
+            ArrayList<Track> l = new ArrayList<>();
+            l.add(t);
+            kf.propagation(l, FIELD, false);
+            assertFalse(t.is_kfFailed());
+            fitted.add(t);
+        }
+        assertEquals("60 um is the default", p(fitted.get(0)), p(fitted.get(1)), 0.0);
+        assertTrue("a thicker wall costs more momentum", p(fitted.get(2)) > p(fitted.get(0)) + 0.5);
+
+        Track thick = fitted.get(2);
+        RealVector state = new ArrayRealVector(new double[] {thick.get_X0(), thick.get_Y0(), thick.get_Z0(), thick.get_px(), thick.get_py(), thick.get_pz()});
+        Propagator same = new Propagator(rk4(FIELD));
+        same.set_wall(500);
+        KFitter f = new KFitter(state, thick.getErrorCovarianceMatrix(), same, MaterialMap.generateMaterials());
+        for (Hit h : thick.getHits()) f.predict(h, true);
+        assertEquals(f.getStepper().p(), thick.get_p_drift(), 1e-9);
+    }
+
     /** For most azimuths a hit four wires off the track gets no weight and is not counted; the median momentum does not move. */
     @Test
     public void dafRemovesAnOutlier() {

@@ -17,12 +17,21 @@ import java.util.HashMap;
  */
 public class Propagator {
 
+	/** default radial thickness of the Kapton target wall, mm */
+	private static final double WALL_MM = 0.060;
+
 	private final RungeKutta4 RK4;
+	private double wallMm = WALL_MM;
 
 	public Propagator(RungeKutta4 rungeKutta4) {
 		this.RK4 = rungeKutta4;
 	}
     
+	/** Sets the Kapton target wall thickness (um, above 0). */
+	void set_wall(double wallUm) {
+		this.wallMm = wallUm * 1e-3;
+	}
+
     // Propagate the stepper toward the next hit
 	void propagate(Stepper stepper, KFHit hit, HashMap<String, Material> materialHashMap) {
 		
@@ -100,14 +109,14 @@ public class Propagator {
 			
 			// When the propagation is done between the beamline and the first AHDC hit,
 			// we should take care of the target material
-			// the target is located at R = 3 mm with a thickness of 0.060 mm (60 µm)
+			// the target is located at R = 3 mm with a default thickness of 0.060 mm (60 µm)
 			// if R < 5 mm, be careful!
 			if (R < 5) {
 
 				// We try to cross the target
 				if (((prev_R < 3 && R > 3) || (prev_R > 3 && R < 3)) && !target_reached) {
-					// We want to cross the target with a very small step < 0.060 mm
-					if (Math.abs(R - prev_R) > 0.060) {
+					// We want to cross the target with a very small step, below the wall thickness
+					if (Math.abs(R - prev_R) > wallMm) {
 						// redo the propagation
 						// so, go back to the previous step and reduce the step size
 						stepper.copyContent(prev_stepper);
@@ -133,10 +142,10 @@ public class Propagator {
 					}
 				}
 				
-				// cross the target for 0.06 mm
+				// cross the target wall
 				if (target_reached && !target_crossed) {
 					thickness += Math.abs(R - prev_R);
-					if (thickness > 0.06) {
+					if (thickness > wallMm) {
 						target_crossed = true;
 						// reset stepper size
 						// we go back to a normal propagation

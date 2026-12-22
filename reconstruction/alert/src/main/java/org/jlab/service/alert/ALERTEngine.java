@@ -94,10 +94,13 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  *       # gfitMinHits: "5"     # optional: fit only tracks with at least this many fit hits (only with gfit); absent = all tracks
  *       # gfitWallUm: "55"     # optional: target wall [um] of the fit, a number in [0, 1000); absent = the default wall
  *       useBeamOffsetTable: "false"   # add the ALERT beam offset of CCDB to the beam position in data (only with hcTier1 or gfit)
+ *       kfAtofChi2Gate: "false"       # drop the ATOF wedge whose z disagrees with the electron vertex (only with hcTier1)
+ *       # kfSeedPtMax: "900"          # optional: ceiling [MeV/c] of the pT of the wire seed, a number above 80 (only with hcTier1)
+ *       # kfWallUm: "60"              # optional: Kapton target wall [um] of the Kalman filter, a number in (0, 1000); absent = 60
  * }</pre>
  *
- * The switches {@code gfit}, {@code gfitRecovery} and {@code useBeamOffsetTable} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
- * {@code gfitWallUm} a number in [0, 1000); any other value
+ * The switches {@code gfit}, {@code gfitRecovery}, {@code useBeamOffsetTable} and {@code kfAtofChi2Gate} accept only "true" or "false", {@code gfitMinHits} a non-negative integer,
+ * {@code gfitWallUm} a number in [0, 1000), {@code kfSeedPtMax} a number above 80 and {@code kfWallUm} a number in (0, 1000); any other value
  * stops the engine. Quote every value: a number without quotes aborts the reading of the YAML configuration. With {@code gfit} off the engine
  * output is unchanged and nothing of the fit is loaded. With it on, the fit runs after the second Kalman-filter pass and needs
  * the CCDB table /geometry/beam/position (plus /calibration/alert/ahdc/time_offsets and
@@ -116,6 +119,13 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  * high-occupancy reconstruction changes of this engine: the beam position of the run in the Kalman filter (CCDB table
  * /geometry/beam/position), the ATOF wedge selected nearest in time to the predicted flight time,
  * the hit cleaning in units of the hit error, and guards for events without ATOF::hits. With the key off the output is unchanged.
+ *
+ * With {@code kfAtofChi2Gate: "true"} (only with {@code hcTier1}) the wedge selected in time is dropped when its z, moved to the beam line
+ * along the Kalman-filter track, differs from the electron vertex by a chi2 above 9. The variance is that of the wedge length, of the
+ * vertex and of the extrapolation from the track covariance. Without an electron vertex of finite error every selected wedge is kept.
+ * {@code kfSeedPtMax} replaces the 900 MeV/c ceiling of the transverse momentum of the wire seed of the {@code hcTier1} fit.
+ * {@code kfWallUm} replaces the 60 um Kapton target wall in the propagation of the Kalman filter, during and after the fit, with and
+ * without {@code hcTier1}; the global fit has its own {@code gfitWallUm}.
  *
  * With {@code useBeamOffsetTable: "true"} the optional CCDB table /geometry/alert/ahdc/beam_offset (cm, x_offset and y_offset at
  * index 0, 0, 0) is added to /geometry/beam/position, which gives the beam line in the AHDC frame, wherever this engine uses the
@@ -177,6 +187,8 @@ public class ALERTEngine extends ReconstructionEngine {
     private static final double ATOF_WEDGE_DR_MM = 20;
     private static final double ATOF_WEDGE_DPHI_DEG = 6;
     private static final double ATOF_WEDGE_DZ_MM = 27.7;
+    /** the ATOF wedge is dropped above this chi2 of its z against the electron vertex (kfAtofChi2Gate). */
+    private static final double ATOF_VERTEX_CHI2_MAX = 9.0;
 
     /** Constants of one run; immutable, so an event uses the ones of its own run also when the run changes in another thread. */
     private static final class RunConstants {
@@ -228,6 +240,13 @@ public class ALERTEngine extends ReconstructionEngine {
     private int gfitMinHits = 0;
     /** target wall override [um] (YAML gfitWallUm), NaN = the default wall of the fit. */
     private double gfitWallUm = Double.NaN;
+
+    // Kalman-filter options (ALERT.kf* YAML keys)
+    private boolean kfAtofChi2Gate = false;
+    /** ceiling [MeV/c] of the pT of the wire seed (YAML kfSeedPtMax), NaN = the default of the filter. */
+    private double kfSeedPtMax = Double.NaN;
+    /** target wall [um] of the Kalman filter (YAML kfWallUm), NaN = the default of the filter. */
+    private double kfWallUm = Double.NaN;
 
     /** add the ALERT beam offset table to the beam position (YAML useBeamOffsetTable). */
     private boolean beamOffsetOn = false;
@@ -287,11 +306,15 @@ public class ALERTEngine extends ReconstructionEngine {
     boolean isGfitRecovery() { return gfitRecovery; }
     int getGfitMinHits() { return gfitMinHits; }
     double getGfitWallUm() { return gfitWallUm; }
+    boolean isKfAtofChi2Gate() { return kfAtofChi2Gate; }
+    double getKfSeedPtMax() { return kfSeedPtMax; }
+    double getKfWallUm() { return kfWallUm; }
 
     /**
-     * Read the gfit* and useBeamOffsetTable YAML keys and register AHDC::gtrack when gfit is on.
+     * Read the gfit*, kf* and useBeamOffsetTable YAML keys and register AHDC::gtrack when gfit is on.
      * @return false if a switch holds anything other than "true" or "false", gfitMinHits is not a non-negative
-     *         integer or gfitWallUm not a number in [0, 1000)
+     *         integer, gfitWallUm not a number in [0, 1000), kfSeedPtMax not a number above 80 or kfWallUm not a
+     *         number in (0, 1000)
      */
     boolean readGfitConfig() {
         return readGfitConfig(this::getEngineConfigString);
@@ -316,12 +339,19 @@ public class ALERTEngine extends ReconstructionEngine {
                 wallOk = false;
             }
         }
-        if (on == null || recovery == null || beamOffset == null || minHits < 0 || !wallOk) return false;
+        Boolean chi2Gate = readSwitch(config, "kfAtofChi2Gate", false);
+        Double seedPtMax = readAbove(config, "kfSeedPtMax", 80, Double.POSITIVE_INFINITY);
+        Double kfWall = readAbove(config, "kfWallUm", 0, 1000);
+        if (on == null || recovery == null || beamOffset == null || minHits < 0 || !wallOk
+                || chi2Gate == null || seedPtMax == null || kfWall == null) return false;
         gfitOn = on;
         gfitRecovery = recovery;
         beamOffsetOn = beamOffset;
         gfitMinHits = minHits;
         gfitWallUm = wallUm;
+        kfAtofChi2Gate = chi2Gate;
+        kfSeedPtMax = seedPtMax;
+        kfWallUm = kfWall;
         if (gfitOn) this.registerOutputBank("AHDC::gtrack");
         return true;
     }
@@ -348,6 +378,20 @@ public class ALERTEngine extends ReconstructionEngine {
         }
         LOGGER.severe("Invalid option parsed for ALERT " + key + ": " + v);
         return -1;
+    }
+
+    /** Parse a YAML number in the open interval (min, max); absent is NaN, anything else is an error (null). */
+    private static Double readAbove(Function<String, String> config, String key, double min, double max) {
+        String v = config.apply(key);
+        if (v == null) return Double.NaN;
+        try {
+            double x = Double.parseDouble(v.trim());
+            if (x > min && x < max) return x;
+        } catch (NumberFormatException ignored) {
+            // reported below
+        }
+        LOGGER.severe("Invalid option parsed for ALERT " + key + ": " + v);
+        return null;
     }
 
     public void setB(double B) {
@@ -925,6 +969,8 @@ public class ALERTEngine extends ReconstructionEngine {
         KF.set_atof_alignement(atof_alignement);
         KF.set_vz_constraint(vz_constraint);
         KF.set_beam(beamX, beamY);
+        if (!Double.isNaN(kfSeedPtMax)) KF.set_seed_pt_max(kfSeedPtMax);
+        if (!Double.isNaN(kfWallUm)) KF.set_wall(kfWallUm);
         // Tier-1: a Forward Tagger electron has no usable vz, so it does not restrict the z range of the seed
         KF.set_vertex_flag(IsVertexDefined && (!AlertTier1.on() || vz_error2[2] < 1e6));
 
@@ -1000,7 +1046,8 @@ public class ALERTEngine extends ReconstructionEngine {
                 double ib = 0.5 * (Math.sqrt(1 + mp * mp / (p0 * p0)) + Math.sqrt(1 + mp * mp / (p2 * p2)));
                 double tpred = t0 + s2.sTot / SPEED_OF_LIGHT_MM_NS * ib;
                 int bestRow = selectWedgeRow(bank_ATOFHits, wedges, tpred, WEDGE_TIME_WINDOW);
-                if (bestRow >= 0) {
+                if (bestRow >= 0 && keepsWedge(track, bank_ATOFHits.getFloat("z", bestRow) + atof_alignement,
+                        IsVertexDefined, vz_constraint, vz_error2[2])) {
                     double x = bank_ATOFHits.getFloat("x", bestRow);
                     double y = bank_ATOFHits.getFloat("y", bestRow);
                     double z = bank_ATOFHits.getFloat("z", bestRow) + atof_alignement;
@@ -1186,6 +1233,31 @@ public class ALERTEngine extends ReconstructionEngine {
             }
         }
         return bestRow;
+    }
+
+    /**
+     * False when kfAtofChi2Gate is on, there is an electron vertex with a finite z error and the wedge disagrees with it:
+     * {@code zAtof} [mm] moved to the beam line by the z path of the track up to the wedge lower surface, against
+     * {@code vz} [mm] with variance {@code vzError2} [mm^2].
+     */
+    boolean keepsWedge(Track track, double zAtof, boolean vertexDefined, double vz, double vzError2) {
+        if (!kfAtofChi2Gate || !vertexDefined || !(vzError2 < 1e6)) return true;
+        org.jlab.rec.ahdc.KalmanFilter.Stepper s2 = track.get_ATOF_S2_stepper();
+        double dz = zAtof - (s2.y[2] - track.get_Z0()) - vz;
+        double variance = ATOF_WEDGE_DZ_MM * ATOF_WEDGE_DZ_MM / 12 + vzError2;
+        // extrapolation: radius of the wedge surface times the error of cot(theta) = pz/pT
+        double px = track.get_px(), py = track.get_py(), pz = track.get_pz();
+        double pt = Math.hypot(px, py);
+        RealMatrix cov = track.getErrorCovarianceMatrix();
+        if (cov != null && pt > 1e-3) {
+            double[] jCot = {-px * pz / (pt * pt * pt), -py * pz / (pt * pt * pt), 1 / pt};
+            double varCot = 0;
+            for (int i = 0; i < 3; i++) {
+                for (int j = 0; j < 3; j++) varCot += jCot[i] * cov.getEntry(3 + i, 3 + j) * jCot[j];
+            }
+            variance += Math.max(0, s2.r() * s2.r() * varCot);
+        }
+        return dz * dz / variance <= ATOF_VERTEX_CHI2_MAX; // false for a non-finite chi2
     }
 
     private static double getEventStartTime(DataEvent event) {

@@ -4,13 +4,19 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+import org.apache.commons.math3.linear.MatrixUtils;
 import org.jlab.io.base.DataEvent;
 import org.jlab.rec.ahdc.GlobalFit.GFitConfig;
 import org.jlab.rec.ahdc.GlobalFit.GFitConstants;
+import org.jlab.rec.ahdc.Hit.Hit;
+import org.jlab.rec.ahdc.KalmanFilter.Stepper;
 import org.jlab.rec.alert.AlertTier1;
+import org.jlab.rec.alert.Track.Track;
+import org.jlab.rec.alert.Track.TrackCandidate;
 import org.junit.Test;
 
 /** YAML keys of the ALERT global track fit. */
@@ -104,6 +110,49 @@ public class ALERTEngineConfigTest {
             configured(bad, ok);
             assertFalse(b, ok[0]);
         }
+    }
+
+    @Test
+    public void kfOptionValues() {
+        boolean[] ok = new boolean[1];
+        ALERTEngine absent = configured(new HashMap<>(), ok);
+        assertTrue(ok[0]);
+        assertFalse(absent.isKfAtofChi2Gate());
+        assertTrue(Double.isNaN(absent.getKfSeedPtMax()));
+        assertTrue(Double.isNaN(absent.getKfWallUm()));
+        ALERTEngine engine = configured(Map.of("kfAtofChi2Gate", "true", "kfSeedPtMax", " 1500 ", "kfWallUm", "55"), ok);
+        assertTrue(ok[0]);
+        assertTrue(engine.isKfAtofChi2Gate());
+        assertEquals(1500.0, engine.getKfSeedPtMax(), 0.0);
+        assertEquals(55.0, engine.getKfWallUm(), 0.0);
+        String[][] bad = {{"kfAtofChi2Gate", "yes", ""}, {"kfSeedPtMax", "80", "abc", "NaN", "Infinity", ""},
+            {"kfWallUm", "0", "-1", "1000", "NaN", "abc"}};
+        for (String[] key : bad) {
+            for (int i = 1; i < key.length; i++) {
+                configured(Map.of(key[0], key[i]), ok);
+                assertFalse(key[0] + " " + key[i], ok[0]);
+            }
+        }
+    }
+
+    /** the gate drops a wedge far from the electron vertex, only when it is on and the vertex z has a finite error. */
+    @Test
+    public void atofChi2Gate() {
+        Track track = new Track(new TrackCandidate(new ArrayList<Hit>()));
+        track.setPositionAndMomentumVec(new double[] {0, 0, 10, 200, 0, 100});
+        track.setErrorCovarianceMatrix(MatrixUtils.createRealDiagonalMatrix(new double[] {50, 50, 900, 100, 100, 100}));
+        track.set_ATOF_S2_stepper(new Stepper(new double[] {90, 0, 55, 220, 0, 0}));
+        // vertex at 10 mm, the track gains 45 mm in z up to the wedge
+        double consistent = 55, sigma = Math.sqrt(27.7 * 27.7 / 12 + 64 + 90 * 90 * 100 * (0.0025 * 0.0025 + 0.005 * 0.005));
+        boolean[] ok = new boolean[1];
+        ALERTEngine off = configured(new HashMap<>(), ok);
+        ALERTEngine on = configured(Map.of("kfAtofChi2Gate", "true"), ok);
+        assertTrue(off.keepsWedge(track, consistent + 3.1 * sigma, true, 10, 64));
+        assertTrue(on.keepsWedge(track, consistent + 2.9 * sigma, true, 10, 64));
+        assertFalse(on.keepsWedge(track, consistent + 3.1 * sigma, true, 10, 64));
+        assertFalse(on.keepsWedge(track, consistent - 3.1 * sigma, true, 10, 64));
+        assertTrue("no vertex", on.keepsWedge(track, consistent + 3.1 * sigma, false, 10, 64));
+        assertTrue("Forward Tagger electron", on.keepsWedge(track, consistent + 1000, true, 10, 1e10));
     }
 
     /** a wrong value stops the engine: the framework does not look at what init() returns. */
