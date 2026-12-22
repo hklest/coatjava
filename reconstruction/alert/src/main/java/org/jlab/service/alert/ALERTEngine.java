@@ -121,8 +121,9 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  * table. Without it the offset is zero and a WARNING is logged at the run change. With the key off the table is not read.
  *
  * With {@code kfWithoutAtof: "true"} an event without the bank ATOF::tdc is treated like one with no ATOF hits: the Kalman filter
- * (and the global fit with {@code gfit}) runs on the AHDC hits alone. With the key off such an event stops after track finding and
- * has no AHDC::kftrack. Events with ATOF::tdc do not depend on the key.
+ * (and the global fit with {@code gfit}) runs without ATOF hits. With the key off such an event stops after track finding and has
+ * no AHDC::kftrack. AHDC::kftrack of the other events does not depend on the key; with {@code hcTier1} and {@code gfit} the events
+ * without the bank count with 0 wedges in the running mean that selects the fit configuration.
  *
  * @author  Whit Armstrong
  * @author  Noemie Pilleux
