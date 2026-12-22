@@ -14,13 +14,19 @@ import java.util.List;
 
 public class DistanceTrackFinder implements TrackFinder {
 
+    private final boolean requireZInChamber; ///< see AHDCClusterFinder
+
+    public DistanceTrackFinder() {this(false);}
+
+    public DistanceTrackFinder(boolean requireZInChamber) {this.requireZInChamber = requireZInChamber;}
+
     @Override
     public TrackFinderResult findTracks(ArrayList<Hit> hits, List<AtofHitStub> atofHits) {
         PreClusterFinder pcf = new PreClusterFinder();
         pcf.findPreclusters(hits);
         ArrayList<PreCluster> preclusters = pcf.get_AHDCPreClusters();
 
-        AHDCClusterFinder cf = new AHDCClusterFinder();
+        AHDCClusterFinder cf = new AHDCClusterFinder(requireZInChamber);
         cf.findCluster(preclusters);
         ArrayList<AHDCCluster> clusters = cf.get_AHDCClusters();
 

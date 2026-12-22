@@ -1092,7 +1092,7 @@ public class HelixFitJava {
 	}
 
 	  public HelixFitObject helix_fit_with_doca_selection(List<DocaCluster> docaClusters,
-														int fit_track_to_beamline) {
+														int fit_track_to_beamline, boolean useWeights) {
 
 		HelixFitObject badFit = new HelixFitObject(0,0,0,0,0,0,0,0,0,9999.9);
 
@@ -1262,6 +1262,11 @@ public class HelixFitJava {
 		}
 
 		// weights = null => all weights = 1.0 inside helix_fit_weighted
+		double[] weights = null;
+		if (useWeights) {
+			weights = new double[nPoints];
+			for (int i = 0; i < nPoints; i++) weights[i] = bestChoiceByLayer.get(bestLayers.get(i)).get_Weight();
+		}
 		// Use the DOCa-based bestChi2 as helix chi2
 
 	    double PI=Math.acos(0.0)*2;
@@ -1269,7 +1274,7 @@ public class HelixFitJava {
             double Phi_deg;
             double Theta_deg;
             
-	    HelixFitObject h = helix_fit_weighted(nPoints, szPosSel, null, fit_track_to_beamline);
+	    HelixFitObject h = helix_fit_weighted(nPoints, szPosSel, weights, fit_track_to_beamline);
 	    h.set_Chi2(bestChi2);
 		double path = computePathFromHelix(h, 30.0, 70.0);
 		h.set_path(path);

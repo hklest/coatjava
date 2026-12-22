@@ -24,6 +24,7 @@ public class AHDCCluster {
 	private double                _U;
 	private double                _V;
 	private ArrayList<PreCluster> _PreClusters_list;
+	private double                _ZError = Double.POSITIVE_INFINITY; ///< stereo z uncertainty (mm), infinite without a stereo pair
 
 	private static Line3D representativeLine(PreCluster pc) {
 		if (pc == null || pc.get_hits_list() == null || pc.get_hits_list().isEmpty()) {
@@ -65,6 +66,10 @@ public class AHDCCluster {
 		double StereoAnglep = stereoTwistFromLine(line1);
 		double StereoAngleo = stereoTwistFromLine(line2);
 		this._Z      = ((precluster.get_Phi() - other_precluster.get_Phi()) / (StereoAnglep - StereoAngleo)) * DeltaZ + Zref;
+		// half a wire pitch in phi per precluster, propagated through the stereo crossing
+		double sigmaPhi1 = Math.PI / Math.max(1, precluster.get_Num_wire());
+		double sigmaPhi2 = Math.PI / Math.max(1, other_precluster.get_Num_wire());
+		this._ZError = Math.abs(DeltaZ / (StereoAnglep - StereoAngleo)) * Math.hypot(sigmaPhi1, sigmaPhi2);
 
 		double x1     = -precluster.get_Radius() * Math.sin(precluster.get_Phi());
 		double y1     = -precluster.get_Radius() * Math.cos(precluster.get_Phi());
@@ -150,6 +155,10 @@ public class AHDCCluster {
 
 	public void set_Z(double _Z) {
 		this._Z = _Z;
+	}
+
+	public double get_ZError() {
+		return _ZError;
 	}
 
 	public boolean is_Used() {

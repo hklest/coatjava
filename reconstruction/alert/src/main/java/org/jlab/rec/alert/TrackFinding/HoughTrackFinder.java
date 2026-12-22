@@ -14,13 +14,19 @@ import java.util.List;
 
 public class HoughTrackFinder implements TrackFinder {
 
+    private final boolean requireZInChamber; ///< see AHDCClusterFinder
+
+    public HoughTrackFinder() {this(false);}
+
+    public HoughTrackFinder(boolean requireZInChamber) {this.requireZInChamber = requireZInChamber;}
+
     @Override
     public TrackFinderResult findTracks(ArrayList<Hit> hits, List<AtofHitStub> atofHits) {
         PreClusterFinder pcf = new PreClusterFinder();
         pcf.findPreclusters(hits);
         ArrayList<PreCluster> preclusters = pcf.get_AHDCPreClusters();
 
-        AHDCClusterFinder cf = new AHDCClusterFinder();
+        AHDCClusterFinder cf = new AHDCClusterFinder(requireZInChamber);
         cf.findCluster(preclusters);
         ArrayList<AHDCCluster> clusters = cf.get_AHDCClusters();
 

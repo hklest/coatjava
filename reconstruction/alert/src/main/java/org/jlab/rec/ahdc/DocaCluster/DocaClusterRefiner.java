@@ -289,6 +289,14 @@ public class DocaClusterRefiner {
      */
 
     public static ArrayList<DocaCluster> buildRefinedClusters(List<AHDCCluster> clusters) {
+        return buildRefinedClusters(clusters, false);
+    }
+
+    /**
+     * As {@link #buildRefinedClusters(List)}; with stereoErrors a cluster without a stereo pair gives no point and the
+     * point weights are divided by the stereo z variance of their cluster, relative to the mean over the points.
+     */
+    public static ArrayList<DocaCluster> buildRefinedClusters(List<AHDCCluster> clusters, boolean stereoErrors) {
 
         ArrayList<DocaCluster> out = new ArrayList<>();
 
@@ -299,6 +307,7 @@ public class DocaClusterRefiner {
 
             ArrayList<PreCluster> pcs = cl.get_PreClusters_list();
             if (pcs == null || pcs.size() != 2) {
+                if (stereoErrors) continue;
                 // Fallback: one degenerate DocaCluster at original position
                 out.add(new DocaCluster(cl.get_X(), cl.get_Y(), cl.get_Z(),
                                         1.0, 0, idx));
@@ -361,8 +370,31 @@ public class DocaClusterRefiner {
             }
         }
 
+        if (stereoErrors) weightByZError(out, clusters);
+
         return out;
     }
+
+    private static void weightByZError(List<DocaCluster> points, List<AHDCCluster> clusters) {
+        double meanInverseVariance = 0.0;
+        int nWeighted = 0;
+        for (DocaCluster dc : points) {
+            double sigmaZ = clusters.get(dc.get_ClusterIndex()).get_ZError();
+            if (Double.isFinite(sigmaZ) && sigmaZ > 0.0) {
+                meanInverseVariance += 1.0 / (sigmaZ * sigmaZ);
+                nWeighted++;
+            }
+        }
+        if (nWeighted == 0) return;
+        meanInverseVariance /= nWeighted;
+        for (DocaCluster dc : points) {
+            double sigmaZ = clusters.get(dc.get_ClusterIndex()).get_ZError();
+            if (Double.isFinite(sigmaZ) && sigmaZ > 0.0) {
+                dc.set_Weight(dc.get_Weight() / (sigmaZ * sigmaZ * meanInverseVariance));
+            }
+        }
+    }
+
     // =====================================================================
     // (1,1) case
     // =====================================================================

@@ -67,6 +67,21 @@ public class ALERTEngineConfigTest {
     }
 
     @Test
+    public void helixStereoErrorsValues() {
+        boolean[] ok = new boolean[1];
+        assertFalse(configured(new HashMap<>(), ok).isHelixStereoErrorsOn());
+        assertTrue(ok[0]);
+        assertFalse(configured(Map.of("helixStereoErrors", "false"), ok).isHelixStereoErrorsOn());
+        assertTrue(ok[0]);
+        assertTrue(configured(Map.of("helixStereoErrors", "true"), ok).isHelixStereoErrorsOn());
+        assertTrue(ok[0]);
+        for (String b : new String[] {"True", "1", ""}) {
+            configured(Map.of("helixStereoErrors", b), ok);
+            assertFalse(b, ok[0]);
+        }
+    }
+
+    @Test
     public void gfitMinHitsValues() {
         boolean[] ok = new boolean[1];
         Map<String, String> config = new HashMap<>();

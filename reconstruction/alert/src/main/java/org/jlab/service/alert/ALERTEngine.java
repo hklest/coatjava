@@ -94,9 +94,10 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  *       # gfitMinHits: "5"     # optional: fit only tracks with at least this many fit hits (only with gfit); absent = all tracks
  *       # gfitWallUm: "55"     # optional: target wall [um] of the fit, a number in [0, 1000); absent = the default wall
  *       useBeamOffsetTable: "false"   # add the ALERT beam offset of CCDB to the beam position in data (only with hcTier1 or gfit)
+ *       helixStereoErrors: "false"    # use the stereo z errors and pair quality in the cluster finding and helix fit
  * }</pre>
  *
- * The switches {@code gfit}, {@code gfitRecovery} and {@code useBeamOffsetTable} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
+ * The switches {@code gfit}, {@code gfitRecovery}, {@code useBeamOffsetTable} and {@code helixStereoErrors} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
  * {@code gfitWallUm} a number in [0, 1000); any other value
  * stops the engine. Quote every value: a number without quotes aborts the reading of the YAML configuration. With {@code gfit} off the engine
  * output is unchanged and nothing of the fit is loaded. With it on, the fit runs after the second Kalman-filter pass and needs
@@ -111,6 +112,15 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  * events with tracks of the run processed so far, so the choice depends on the processing order. With the
  * key off it is the stock fit. The fit is for protons only, with the energy loss of a hydrogen gas target. With {@code useStatusTable: "true"}
  * in the global section, the recovery also leaves out the AHDC channels that the status table masks.
+ *
+ * With {@code helixStereoErrors: "true"}: (1) a cluster with only one stereo layer gives no helix point, so a track with fewer
+ * than 3 points keeps zero parameters in AHDC::track; (2) the helix points are weighted by the inverse stereo z variance, in the
+ * point selection and in the fit (AHDC::docaclusters weight); (3) the z and pz variances of the helix-fit track are set from the
+ * stereo z errors; the Kalman filter rebuilds its tracks from the banks and does not read them; (4) the classical cluster finder
+ * (CV_Distance, CV_Hough and the fallbacks of the AI finders) rejects a stereo pair whose layers cross outside
+ * z = [-198, 172.5] mm; (5) without {@code hcTier1}, the Kalman filter measures the doca with the left/right sign of the state
+ * once the state is one doca error from the wire, which leaves the update itself unchanged. With {@code hcTier1} on, (1), (2),
+ * (4) act (the Kalman filter then takes its start state from the wires, not from the helix fit) and (5) does not.
  *
  * The master key {@code hcTier1: "true"} (global section of the YAML, see {@link AlertTier1}; off by default) turns on the
  * high-occupancy reconstruction changes of this engine: the beam position of the run in the Kalman filter (CCDB table
@@ -232,6 +242,9 @@ public class ALERTEngine extends ReconstructionEngine {
     /** add the ALERT beam offset table to the beam position (YAML useBeamOffsetTable). */
     private boolean beamOffsetOn = false;
 
+    /** stereo z errors and pair quality in cluster finding and helix fit (YAML helixStereoErrors). */
+    private boolean helixStereoErrors = false;
+
     /** global track fit, constructed in init() only when gfit is on. */
     private GFitEngineAdapter gfit;
 
@@ -283,13 +296,14 @@ public class ALERTEngine extends ReconstructionEngine {
     }
 
     boolean isBeamOffsetOn() { return beamOffsetOn; }
+    boolean isHelixStereoErrorsOn() { return helixStereoErrors; }
     boolean isGfitOn() { return gfitOn; }
     boolean isGfitRecovery() { return gfitRecovery; }
     int getGfitMinHits() { return gfitMinHits; }
     double getGfitWallUm() { return gfitWallUm; }
 
     /**
-     * Read the gfit* and useBeamOffsetTable YAML keys and register AHDC::gtrack when gfit is on.
+     * Read the gfit*, useBeamOffsetTable and helixStereoErrors YAML keys and register AHDC::gtrack when gfit is on.
      * @return false if a switch holds anything other than "true" or "false", gfitMinHits is not a non-negative
      *         integer or gfitWallUm not a number in [0, 1000)
      */
@@ -301,6 +315,7 @@ public class ALERTEngine extends ReconstructionEngine {
         Boolean on = readSwitch(config, "gfit", false);
         Boolean recovery = readSwitch(config, "gfitRecovery", true);
         Boolean beamOffset = readSwitch(config, "useBeamOffsetTable", false);
+        Boolean stereoErrors = readSwitch(config, "helixStereoErrors", false);
         int minHits = readCount(config, "gfitMinHits");
         String wallStr = config.apply("gfitWallUm");
         double wallUm = Double.NaN;
@@ -316,10 +331,11 @@ public class ALERTEngine extends ReconstructionEngine {
                 wallOk = false;
             }
         }
-        if (on == null || recovery == null || beamOffset == null || minHits < 0 || !wallOk) return false;
+        if (on == null || recovery == null || beamOffset == null || stereoErrors == null || minHits < 0 || !wallOk) return false;
         gfitOn = on;
         gfitRecovery = recovery;
         beamOffsetOn = beamOffset;
+        helixStereoErrors = stereoErrors;
         gfitMinHits = minHits;
         gfitWallUm = wallUm;
         if (gfitOn) this.registerOutputBank("AHDC::gtrack");
@@ -412,10 +428,10 @@ public class ALERTEngine extends ReconstructionEngine {
         String modeConfig = this.getEngineConfigString("Mode");
         if (modeConfig != null) mode = TrackFindingMode.valueOf(modeConfig);
         switch (mode) {
-            case AI_MLP:            trackFinder = new AITrackFinder();       break;
-            case CV_Distance:       trackFinder = new DistanceTrackFinder(); break;
-            case CV_Hough:          trackFinder = new HoughTrackFinder();    break;
-            case AI_GNN:            trackFinder = new GNNTrackFinder();      break;
+            case AI_MLP:            trackFinder = new AITrackFinder(helixStereoErrors);       break;
+            case CV_Distance:       trackFinder = new DistanceTrackFinder(helixStereoErrors); break;
+            case CV_Hough:          trackFinder = new HoughTrackFinder(helixStereoErrors);    break;
+            case AI_GNN:            trackFinder = new GNNTrackFinder(helixStereoErrors);      break;
         }
         // PrePID/PostPID run after track finding for every mode; only matching is AI-mode specific.
         if (!AlertTier1.on() || mode == TrackFindingMode.AI_MLP || mode == TrackFindingMode.AI_GNN) {
@@ -528,7 +544,7 @@ public class ALERTEngine extends ReconstructionEngine {
                 Track track = new Track(cand);
                 AHDC_Tracks.add(track);
                 List<AHDCCluster> originalClusters = cand.get_Clusters();
-                ArrayList<DocaCluster> docaClusters = DocaClusterRefiner.buildRefinedClusters(originalClusters);
+                ArrayList<DocaCluster> docaClusters = DocaClusterRefiner.buildRefinedClusters(originalClusters, helixStereoErrors);
                 all_docaClusters.addAll(docaClusters);
                 if (docaClusters == null || docaClusters.size() < 3 || originalClusters == null || originalClusters.size() < 3) {
                     // not enough points, skip helix fit
@@ -544,7 +560,8 @@ public class ALERTEngine extends ReconstructionEngine {
                     case AHDC_ONLY:
                     case AHDC_VERTEX:
                     default:
-                        track.setPositionAndMomentum(h.helix_fit_with_doca_selection(docaClusters, 1));
+                        track.setPositionAndMomentum(h.helix_fit_with_doca_selection(docaClusters, 1, helixStereoErrors));
+                        if (helixStereoErrors) track.setStereoSeedCovariance();
                         break;
                 }
             }
@@ -827,6 +844,7 @@ public class ALERTEngine extends ReconstructionEngine {
                     Hit hit = new Hit(id, superlayer, layer, wire, doca, adc/gainCorr, time);
                     hit.setWirePosition(AHDC);
                     hit.setTrackId(trackid);
+                    hit.setSignedMeasurement(helixStereoErrors);
                     hit.setADC(adc);
                     hit.setToT(tot);
                     AHDC_hits.add(hit);

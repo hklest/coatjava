@@ -28,9 +28,12 @@ public class AITrackFinder implements TrackFinder {
     private final ModelTrackFinding model;
     private final TrackFinder fallback;
 
-    public AITrackFinder() {
+    public AITrackFinder() {this(false);}
+
+    /** @param requireZInChamber passed to the distance finder of the fallback */
+    public AITrackFinder(boolean requireZInChamber) {
         this.model = new ModelTrackFinding();
-        this.fallback = new DistanceTrackFinder();
+        this.fallback = new DistanceTrackFinder(requireZInChamber);
     }
 
     @Override

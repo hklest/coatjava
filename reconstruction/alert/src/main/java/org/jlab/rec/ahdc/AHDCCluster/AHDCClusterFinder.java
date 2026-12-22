@@ -1,5 +1,6 @@
 package org.jlab.rec.ahdc.AHDCCluster;
 
+import org.jlab.geom.prim.Line3D;
 import org.jlab.rec.ahdc.PreCluster.PreCluster;
 
 import java.util.ArrayList;
@@ -15,7 +16,25 @@ public class AHDCClusterFinder {
 	private final ArrayList<AHDCCluster> _AHDCClusters                 = new ArrayList<>();
 	private final ArrayList<AHDCCluster> _list_with_maybe_same_cluster = new ArrayList<>();
 
-	public AHDCClusterFinder() {}
+	private final boolean requireZInChamber; ///< reject stereo pairs crossing outside the chamber
+
+	public AHDCClusterFinder() {this(false);}
+
+	public AHDCClusterFinder(boolean requireZInChamber) {this.requireZInChamber = requireZInChamber;}
+
+	/** The two wire layers must cross at a z inside the chamber, [-198, 172.5] mm. */
+	private boolean acceptableStereoPair(PreCluster first, PreCluster second) {
+		if (!requireZInChamber) return true;
+		Line3D line1 = first.get_hits_list().isEmpty() ? null : first.get_hits_list().get(0).getLine();
+		Line3D line2 = second.get_hits_list().isEmpty() ? null : second.get_hits_list().get(0).getLine();
+		if (line1 == null || line2 == null) return false;
+		double twist1 = Math.atan2(line1.end().y(), line1.end().x()) - Math.atan2(line1.origin().y(), line1.origin().x());
+		double twist2 = Math.atan2(line2.end().y(), line2.end().x()) - Math.atan2(line2.origin().y(), line2.origin().x());
+		double dTwist = twist1 - twist2;
+		if (Math.abs(dTwist) < 1.0e-3 || Math.abs(first.get_Phi() - second.get_Phi()) > Math.PI) return false;
+		double z = (first.get_Phi() - second.get_Phi()) / dTwist * (line1.end().z() - line1.origin().z()) + line1.end().z();
+		return z >= -198.0 && z <= 172.5;
+	}
 
 	private void find_associate_cluster(PreCluster precluster, List<PreCluster> AHDC_precluster_list, int window, int minimal_distance, int super_layer, int layer, int associate_super_layer) {
 	    //System.out.println(" precluster superlayer " + precluster.get_Super_layer() + " ref superlayer " + super_layer + " layer " + precluster.get_Layer() + " ref " + layer);
@@ -49,7 +68,7 @@ public class AHDCClusterFinder {
 						best_precluster = possible_precluster;
 					}
 				}
-				if (best_precluster != null) {
+				if (best_precluster != null && acceptableStereoPair(precluster, best_precluster)) {
 					precluster.set_Used(true);
 					best_precluster.set_Used(true);
 					AHDCCluster new_Cluster = new AHDCCluster(precluster, best_precluster);

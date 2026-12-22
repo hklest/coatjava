@@ -28,7 +28,7 @@ public class GNNTrackFinder implements TrackFinder {
     /** Classical Hough finder, run only when the GNN returned no candidate with at least 3 clusters (Tier-1 key on),
      *  so its tracks cannot share a hit with a GNN track; a greedy filter keeps the fallback tracks hit-disjoint
      *  among themselves. */
-    private final TrackFinder fallback = newFallback();
+    private TrackFinder fallback = newFallback();
 
     private static TrackFinder newFallback() {
         return AlertTier1.on() ? new HoughTrackFinder() : null;
@@ -66,6 +66,12 @@ public class GNNTrackFinder implements TrackFinder {
     public GNNTrackFinder() {
         this.model     = new ModelTrackFindingGNN();
         this.predictor = new GNNPrediction();
+    }
+
+    /** @param requireZInChamber passed to the Hough finder of the fallback */
+    public GNNTrackFinder(boolean requireZInChamber) {
+        this();
+        if (requireZInChamber && fallback != null) fallback = new HoughTrackFinder(true);
     }
 
     /** With an empty {@code atofHits} list the GNN still runs on AHDC-only graphs. */
