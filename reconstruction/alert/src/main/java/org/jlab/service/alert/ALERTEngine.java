@@ -89,6 +89,7 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  *     ALERT:
  *       Mode: "AI_GNN"   # track-finding strategy; see TrackFindingMode
  *                        # (AI_MLP | CV_Distance | CV_Hough | AI_GNN)
+ *       distanceShortTracks: "false"  # 3-cluster track search of CV_Distance (only with that Mode)
  *       gfit: "false"          # event-level global track fit, writes AHDC::gtrack
  *       gfitRecovery: "true"   # hit recovery after the fit (only with gfit)
  *       # gfitMinHits: "5"     # optional: fit only tracks with at least this many fit hits (only with gfit); absent = all tracks
@@ -96,7 +97,12 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  *       useBeamOffsetTable: "false"   # add the ALERT beam offset of CCDB to the beam position in data (only with hcTier1 or gfit)
  * }</pre>
  *
- * The switches {@code gfit}, {@code gfitRecovery} and {@code useBeamOffsetTable} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
+ * With {@code distanceShortTracks: "true"} and {@code Mode: "CV_Distance"} the track finder also builds tracks from three clusters
+ * on distinct radii (without it the finder returns four-cluster tracks only), and its four-cluster search matches the layer radii
+ * within 2 mm instead of exactly. All combinations of three clusters are tried, so the time and memory grow with the cube of the
+ * number of clusters. In other modes, including the fallback of {@code AI_MLP} to the Distance finder, the key has no effect.
+ *
+ * The switches {@code distanceShortTracks}, {@code gfit}, {@code gfitRecovery} and {@code useBeamOffsetTable} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
  * {@code gfitWallUm} a number in [0, 1000); any other value
  * stops the engine. Quote every value: a number without quotes aborts the reading of the YAML configuration. With {@code gfit} off the engine
  * output is unchanged and nothing of the fit is loaded. With it on, the fit runs after the second Kalman-filter pass and needs
@@ -221,6 +227,9 @@ public class ALERTEngine extends ReconstructionEngine {
         }
     }
 
+    /** 3-cluster search of the CV_Distance track finder (YAML distanceShortTracks). */
+    private boolean distanceShortTracks = false;
+
     // Global track fit switches (ALERT.gfit* YAML keys)
     private boolean gfitOn = false;
     private boolean gfitRecovery = true;
@@ -282,6 +291,7 @@ public class ALERTEngine extends ReconstructionEngine {
                 + ", " + t.getDoubleValue("y_offset", 0, 0, 0) + ") cm added to " + BEAM_TABLE + " in ALERT");
     }
 
+    boolean isDistanceShortTracks() { return distanceShortTracks; }
     boolean isBeamOffsetOn() { return beamOffsetOn; }
     boolean isGfitOn() { return gfitOn; }
     boolean isGfitRecovery() { return gfitRecovery; }
@@ -289,7 +299,7 @@ public class ALERTEngine extends ReconstructionEngine {
     double getGfitWallUm() { return gfitWallUm; }
 
     /**
-     * Read the gfit* and useBeamOffsetTable YAML keys and register AHDC::gtrack when gfit is on.
+     * Read the gfit*, useBeamOffsetTable and distanceShortTracks YAML keys and register AHDC::gtrack when gfit is on.
      * @return false if a switch holds anything other than "true" or "false", gfitMinHits is not a non-negative
      *         integer or gfitWallUm not a number in [0, 1000)
      */
@@ -301,6 +311,7 @@ public class ALERTEngine extends ReconstructionEngine {
         Boolean on = readSwitch(config, "gfit", false);
         Boolean recovery = readSwitch(config, "gfitRecovery", true);
         Boolean beamOffset = readSwitch(config, "useBeamOffsetTable", false);
+        Boolean shortTracks = readSwitch(config, "distanceShortTracks", false);
         int minHits = readCount(config, "gfitMinHits");
         String wallStr = config.apply("gfitWallUm");
         double wallUm = Double.NaN;
@@ -316,10 +327,11 @@ public class ALERTEngine extends ReconstructionEngine {
                 wallOk = false;
             }
         }
-        if (on == null || recovery == null || beamOffset == null || minHits < 0 || !wallOk) return false;
+        if (on == null || recovery == null || beamOffset == null || shortTracks == null || minHits < 0 || !wallOk) return false;
         gfitOn = on;
         gfitRecovery = recovery;
         beamOffsetOn = beamOffset;
+        distanceShortTracks = shortTracks;
         gfitMinHits = minHits;
         gfitWallUm = wallUm;
         if (gfitOn) this.registerOutputBank("AHDC::gtrack");
@@ -413,9 +425,12 @@ public class ALERTEngine extends ReconstructionEngine {
         if (modeConfig != null) mode = TrackFindingMode.valueOf(modeConfig);
         switch (mode) {
             case AI_MLP:            trackFinder = new AITrackFinder();       break;
-            case CV_Distance:       trackFinder = new DistanceTrackFinder(); break;
+            case CV_Distance:       trackFinder = new DistanceTrackFinder(distanceShortTracks); break;
             case CV_Hough:          trackFinder = new HoughTrackFinder();    break;
             case AI_GNN:            trackFinder = new GNNTrackFinder();      break;
+        }
+        if (distanceShortTracks && mode != TrackFindingMode.CV_Distance) {
+            LOGGER.warning("ALERT distanceShortTracks has no effect with Mode " + mode);
         }
         // PrePID/PostPID run after track finding for every mode; only matching is AI-mode specific.
         if (!AlertTier1.on() || mode == TrackFindingMode.AI_MLP || mode == TrackFindingMode.AI_GNN) {

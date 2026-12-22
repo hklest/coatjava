@@ -16,8 +16,16 @@ public class Distance {
 
     private ArrayList<TrackCandidate> _AHDCTrackCandidates;
 
+    /** 3-cluster search and radius tolerance of the 4-cluster search (ALERT.distanceShortTracks). */
+    private final boolean shortTracks;
+
     public Distance(){
+        this(false);
+    }
+
+    public Distance(boolean shortTracks){
         _AHDCTrackCandidates = new ArrayList<>();
+        this.shortTracks = shortTracks;
     }
 
     public void find_track(List<AHDCCluster> AHDC_Cluster){
@@ -49,18 +57,22 @@ public class Distance {
         List<AHDCCluster> layer4 = new ArrayList<>(); // List of all cluster with a radius equal 65
 
         for(AHDCCluster cluster : AHDC_Cluster){
-            if(cluster.get_Radius() == 35){
+            double r = cluster.get_Radius();
+            if(shortTracks ? Math.abs(r - 35) < 2.0 : r == 35){
                 layer1.add(cluster);
             }
-            else if(cluster.get_Radius() == 45){
+            else if(shortTracks ? Math.abs(r - 45) < 2.0 : r == 45){
                 layer2.add(cluster);
             }
-            else if(cluster.get_Radius() == 55){
+            else if(shortTracks ? Math.abs(r - 55) < 2.0 : r == 55){
                 layer3.add(cluster);
             }
-            else if(cluster.get_Radius() == 65){
+            else if(shortTracks ? Math.abs(r - 65) < 2.0 : r == 65){
                 layer4.add(cluster);
             }
+        }
+        if (shortTracks && (layer1.isEmpty() || layer2.isEmpty() || layer3.isEmpty() || layer4.isEmpty())) {
+            return;
         }
         List<List<AHDCCluster>> merged_list = new ArrayList<>();
         merged_list.add(layer1);
@@ -141,6 +153,7 @@ public class Distance {
     }
 
 
+   /** Returns no combination; used with shortTracks off, where the 3-cluster search finds no track. */
    private ArrayList<ArrayList<AHDCCluster>> combination(List<AHDCCluster> arr, ArrayList<AHDCCluster> data, int start,
                                            int end, int index, int r) {
 
@@ -157,12 +170,46 @@ public class Distance {
         return all;
     }
 
+    /** All r-element combinations of arr[start..end], each prefixed by current. */
+    private static List<ArrayList<AHDCCluster>> allCombinations(List<AHDCCluster> arr, ArrayList<AHDCCluster> current, int start,
+                                                                int end, int index, int r) {
+        List<ArrayList<AHDCCluster>> all = new ArrayList<>();
+        if (index == r) {
+            all.add(new ArrayList<>(current));
+            return all;
+        }
+
+        for (int i = start; i <= end && end - i + 1 >= r - index; i++) {
+            current.add(arr.get(i));
+            all.addAll(allCombinations(arr, current, i + 1, end, index + 1, r));
+            current.remove(current.size() - 1);
+        }
+
+        return all;
+    }
+
+    private static boolean hasDistinctRadii(List<AHDCCluster> clusters) {
+        for (int i = 0; i < clusters.size(); i++) {
+            double ri = clusters.get(i).get_Radius();
+            for (int j = i + 1; j < clusters.size(); j++) {
+                if (Math.abs(ri - clusters.get(j).get_Radius()) <= 2.0) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     private void find_track_3_clusters(List<AHDCCluster> AHDC_Cluster){
-        ArrayList<ArrayList<AHDCCluster>> all_combinations = combination(AHDC_Cluster, new ArrayList<AHDCCluster>(),0, AHDC_Cluster.size()-1, 0, 3);
+        List<ArrayList<AHDCCluster>> all_combinations = shortTracks
+                ? allCombinations(AHDC_Cluster, new ArrayList<AHDCCluster>(), 0, AHDC_Cluster.size()-1, 0, 3)
+                : combination(AHDC_Cluster, new ArrayList<AHDCCluster>(),0, AHDC_Cluster.size()-1, 0, 3);
 
         List<TrackCandidate> all_track = new ArrayList<>();
         for(List<AHDCCluster> combination : all_combinations){
-            all_track.add(new TrackCandidate(combination));
+            if (!shortTracks || hasDistinctRadii(combination)) {
+                all_track.add(new TrackCandidate(combination));
+            }
         }
 
         List<TrackCandidate> tracks_possible = new ArrayList<>();

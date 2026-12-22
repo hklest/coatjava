@@ -14,6 +14,17 @@ import java.util.List;
 
 public class DistanceTrackFinder implements TrackFinder {
 
+    private final boolean shortTracks;
+
+    public DistanceTrackFinder() {
+        this(false);
+    }
+
+    /** @param shortTracks see {@link Distance}; YAML key distanceShortTracks of the ALERT engine */
+    public DistanceTrackFinder(boolean shortTracks) {
+        this.shortTracks = shortTracks;
+    }
+
     @Override
     public TrackFinderResult findTracks(ArrayList<Hit> hits, List<AtofHitStub> atofHits) {
         PreClusterFinder pcf = new PreClusterFinder();
@@ -24,7 +35,7 @@ public class DistanceTrackFinder implements TrackFinder {
         cf.findCluster(preclusters);
         ArrayList<AHDCCluster> clusters = cf.get_AHDCClusters();
 
-        Distance distance = new Distance();
+        Distance distance = new Distance(shortTracks);
         distance.find_track(clusters);
         ArrayList<TrackCandidate> tracks = distance.get_AHDCTrackCandidates();
 

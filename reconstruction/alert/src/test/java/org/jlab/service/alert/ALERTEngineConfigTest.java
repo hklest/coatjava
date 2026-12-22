@@ -47,7 +47,7 @@ public class ALERTEngineConfigTest {
 
     @Test
     public void gfitBadValue() {
-        for (String key : new String[] {"gfit", "gfitRecovery", "useBeamOffsetTable"}) {
+        for (String key : new String[] {"gfit", "gfitRecovery", "useBeamOffsetTable", "distanceShortTracks"}) {
             Map<String, String> config = new HashMap<>();
             config.put(key, "maybe");
             boolean[] ok = new boolean[1];
@@ -63,6 +63,17 @@ public class ALERTEngineConfigTest {
         assertTrue(ok[0]);
         assertFalse(configured(Map.of("useBeamOffsetTable", "false"), ok).isBeamOffsetOn());
         assertTrue(configured(Map.of("useBeamOffsetTable", "true"), ok).isBeamOffsetOn());
+        assertTrue(ok[0]);
+    }
+
+    @Test
+    public void distanceShortTracksIsOptIn() {
+        boolean[] ok = new boolean[1];
+        assertFalse(configured(new HashMap<>(), ok).isDistanceShortTracks());
+        assertTrue(ok[0]);
+        assertFalse(configured(Map.of("distanceShortTracks", "false"), ok).isDistanceShortTracks());
+        assertTrue(ok[0]);
+        assertTrue(configured(Map.of("distanceShortTracks", "true"), ok).isDistanceShortTracks());
         assertTrue(ok[0]);
     }
 
