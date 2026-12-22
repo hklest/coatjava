@@ -6,6 +6,7 @@ import org.apache.commons.math3.linear.RealMatrix;
 import org.jlab.rec.ahdc.AHDCCluster.AHDCCluster;
 import org.jlab.rec.ahdc.HelixFit.HelixFitObject;
 import org.jlab.rec.ahdc.Hit.Hit;
+import org.jlab.rec.ahdc.KalmanFilter.KFHit;
 import org.jlab.rec.ahdc.KalmanFilter.RadialKFHit;
 import org.jlab.rec.ahdc.KalmanFilter.Stepper;
 
@@ -170,19 +171,19 @@ public class Track {
 	public RealMatrix getErrorCovarianceMatrix() {return errorCovarianceMatrix;}
 
 	private ArrayList<RadialKFHit> ATOF_hits = new ArrayList<>();
-	private RadialKFHit beamline_hit = null;
+	private KFHit beamline_hit = null;
 
 	public ArrayList<RadialKFHit> getATOFHits() {
 		return this.ATOF_hits;
 	}
 
-	public RadialKFHit getBeamlineHit() {
+	public KFHit getBeamlineHit() {
 		return this.beamline_hit;
 	}
 
 	public void setATOFHits(ArrayList<RadialKFHit> _ATOF_hits) {this.ATOF_hits = _ATOF_hits;}
 	
-	public void setBeamlineHit(RadialKFHit _beamline_hit) {this.beamline_hit = _beamline_hit;}
+	public void setBeamlineHit(KFHit _beamline_hit) {this.beamline_hit = _beamline_hit;}
 
 	/**
 	 * Update the error covariance matrix {@link #errorCovarianceMatrix}

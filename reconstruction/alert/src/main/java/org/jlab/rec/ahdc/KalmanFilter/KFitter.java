@@ -195,7 +195,7 @@ public class KFitter {
 		RealVector innovation = hit.getInnovationVector(stateEstimation);
 		requireFiniteVector(innovation, "innovation in correct");
 
-		RealMatrix sInv = MatrixUtils.inverse(S);
+		RealMatrix sInv = (hit instanceof VertexKFHit) ? VertexKFHit.invertSpd3x3(S) : MatrixUtils.inverse(S);
 		requireFiniteMatrix(sInv, "inverse innovation covariance in correct");
 		double chi2inc = innovation.dotProduct(sInv.operate(innovation));
 		if (!Double.isFinite(chi2inc)) {

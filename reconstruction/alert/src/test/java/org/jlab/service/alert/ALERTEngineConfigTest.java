@@ -13,7 +13,7 @@ import org.jlab.rec.ahdc.GlobalFit.GFitConstants;
 import org.jlab.rec.alert.AlertTier1;
 import org.junit.Test;
 
-/** YAML keys of the ALERT global track fit. */
+/** YAML keys of the ALERT global track fit and the Kalman-filter vertex constraint. */
 public class ALERTEngineConfigTest {
 
     private static ALERTEngine configured(Map<String, String> config, boolean[] ok) {
@@ -47,7 +47,7 @@ public class ALERTEngineConfigTest {
 
     @Test
     public void gfitBadValue() {
-        for (String key : new String[] {"gfit", "gfitRecovery", "useBeamOffsetTable"}) {
+        for (String key : new String[] {"gfit", "gfitRecovery", "useBeamOffsetTable", "kfVertex3d"}) {
             Map<String, String> config = new HashMap<>();
             config.put(key, "maybe");
             boolean[] ok = new boolean[1];
@@ -63,6 +63,16 @@ public class ALERTEngineConfigTest {
         assertTrue(ok[0]);
         assertFalse(configured(Map.of("useBeamOffsetTable", "false"), ok).isBeamOffsetOn());
         assertTrue(configured(Map.of("useBeamOffsetTable", "true"), ok).isBeamOffsetOn());
+        assertTrue(ok[0]);
+    }
+
+    @Test
+    public void kfVertex3dIsOptIn() {
+        boolean[] ok = new boolean[1];
+        assertFalse(configured(new HashMap<>(), ok).isKfVertex3dOn());
+        assertTrue(ok[0]);
+        assertFalse(configured(Map.of("kfVertex3d", "false"), ok).isKfVertex3dOn());
+        assertTrue(configured(Map.of("kfVertex3d", "true"), ok).isKfVertex3dOn());
         assertTrue(ok[0]);
     }
 

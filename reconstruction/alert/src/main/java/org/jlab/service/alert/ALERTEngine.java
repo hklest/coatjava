@@ -92,10 +92,11 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  *       gfitRecovery: "true"   # hit recovery after the fit (only with gfit)
  *       # gfitMinHits: 5       # optional: fit only tracks with at least this many fit hits (only with gfit); absent = all tracks
  *       # gfitWallUm: 55       # optional: target wall [um] of the fit, a number in [0, 1000); absent = the default wall
- *       useBeamOffsetTable: "false"   # add the ALERT beam offset of CCDB to the beam position (only with hcTier1 or gfit)
+ *       useBeamOffsetTable: "false"   # add the ALERT beam offset of CCDB to the beam position (only with hcTier1, gfit or kfVertex3d)
+ *       kfVertex3d: "false"           # constrain the Kalman filter to the 3D electron vertex
  * }</pre>
  *
- * The switches {@code gfit}, {@code gfitRecovery} and {@code useBeamOffsetTable} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
+ * The switches {@code gfit}, {@code gfitRecovery}, {@code useBeamOffsetTable} and {@code kfVertex3d} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
  * {@code gfitWallUm} a number in [0, 1000); any other value makes {@link #init()} fail. With {@code gfit} off the engine
  * output is unchanged and nothing of the fit is loaded. With it on, the fit runs after the second Kalman-filter pass and needs
  * the CCDB table /geometry/beam/position (plus /calibration/alert/ahdc/time_offsets and
@@ -116,8 +117,14 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  *
  * With {@code useBeamOffsetTable: "true"} the optional CCDB table /geometry/alert/ahdc/beam_offset (cm, x_offset and y_offset at
  * index 0, 0, 0) is added to /geometry/beam/position, which gives the beam line in the AHDC frame, wherever this engine uses the
- * beam position: in the Kalman filter with {@code hcTier1} and in the global fit with {@code gfit}. No other detector reads the
- * table. Without it the offset is zero and a WARNING is logged at the run change. With the key off the table is not read.
+ * beam position: in the Kalman filter with {@code hcTier1} or {@code kfVertex3d} and in the global fit with {@code gfit}. No
+ * other detector reads the table. Without it the offset is zero and a WARNING is logged at the run change. With the key off the table is not read.
+ *
+ * With {@code kfVertex3d: "true"} the beamline hit of the Kalman filter is a point (x, y, z) with a full 3x3 covariance, see
+ * {@link ElectronVertex3d}: z from the first REC::Particle electron outside the forward tagger, combined with the compatible
+ * forward-detector tracks of REC::CovMat, and x, y from the beam position of the run (CCDB table /geometry/beam/position, which
+ * the key requires), the transverse shift of that combination and RASTER::position, in simulation as in data. It does not need {@code hcTier1}. With the key
+ * off the output is unchanged.
  *
  * @author  Whit Armstrong
  * @author  Noemie Pilleux
@@ -178,8 +185,11 @@ public class ALERTEngine extends ReconstructionEngine {
     private static final double ATOF_WEDGE_DR_MM = 20;
     private static final double ATOF_WEDGE_DPHI_DEG = 6;
     private static final double ATOF_WEDGE_DZ_MM = 27.7;
-    /** beam position {x, y} [mm] of the run in the Kalman filter, (0, 0) unless Tier-1 reads the CCDB table; replaced as a whole. */
-    private volatile double[] beam = {0.0, 0.0};
+    /**
+     * beam position {x, y, x error, y error} [mm] of the run in the Kalman filter, zero unless Tier-1 or kfVertex3d reads the CCDB
+     * table (the errors only with kfVertex3d); replaced as a whole.
+     */
+    private volatile double[] beam = {0.0, 0.0, 0.0, 0.0};
 
     // Global track fit switches (ALERT.gfit* YAML keys)
     private boolean gfitOn = false;
@@ -191,6 +201,9 @@ public class ALERTEngine extends ReconstructionEngine {
 
     /** add the ALERT beam offset table to the beam position (YAML useBeamOffsetTable). */
     private boolean beamOffsetOn = false;
+
+    /** 3D electron-vertex constraint of the Kalman filter (YAML kfVertex3d). */
+    private boolean kfVertex3dOn = false;
 
     /** global track fit, constructed in init() only when gfit is on. */
     private GFitEngineAdapter gfit;
@@ -235,13 +248,14 @@ public class ALERTEngine extends ReconstructionEngine {
     }
 
     boolean isBeamOffsetOn() { return beamOffsetOn; }
+    boolean isKfVertex3dOn() { return kfVertex3dOn; }
     boolean isGfitOn() { return gfitOn; }
     boolean isGfitRecovery() { return gfitRecovery; }
     int getGfitMinHits() { return gfitMinHits; }
     double getGfitWallUm() { return gfitWallUm; }
 
     /**
-     * Read the gfit* and useBeamOffsetTable YAML keys and register AHDC::gtrack when gfit is on.
+     * Read the gfit*, useBeamOffsetTable and kfVertex3d YAML keys and register AHDC::gtrack when gfit is on.
      * @return false if a switch holds anything other than "true" or "false", gfitMinHits is not a non-negative
      *         integer or gfitWallUm not a number in [0, 1000)
      */
@@ -253,6 +267,7 @@ public class ALERTEngine extends ReconstructionEngine {
         Boolean on = readSwitch(config, "gfit", false);
         Boolean recovery = readSwitch(config, "gfitRecovery", true);
         Boolean beamOffset = readSwitch(config, "useBeamOffsetTable", false);
+        Boolean vertex3d = readSwitch(config, "kfVertex3d", false);
         int minHits = readCount(config, "gfitMinHits");
         String wallStr = config.apply("gfitWallUm");
         double wallUm = Double.NaN;
@@ -268,10 +283,11 @@ public class ALERTEngine extends ReconstructionEngine {
                 wallOk = false;
             }
         }
-        if (on == null || recovery == null || beamOffset == null || minHits < 0 || !wallOk) return false;
+        if (on == null || recovery == null || beamOffset == null || vertex3d == null || minHits < 0 || !wallOk) return false;
         gfitOn = on;
         gfitRecovery = recovery;
         beamOffsetOn = beamOffset;
+        kfVertex3dOn = vertex3d;
         gfitMinHits = minHits;
         gfitWallUm = wallUm;
         if (gfitOn) this.registerOutputBank("AHDC::gtrack");
@@ -350,11 +366,11 @@ public class ALERTEngine extends ReconstructionEngine {
             gfit = new GFitEngineAdapter(gfitRecovery, tier1, tier1 ? GFitConfig.Regime.AUTO : GFitConfig.Regime.HIGH, gfitMinHits, gfitWallUm);
             tableMap.putAll(gfit.officialTables());
         }
-        if (AlertTier1.on()) {
+        if (AlertTier1.on() || kfVertex3dOn) {
             tableMap.put(BEAM_TABLE, 3);
         }
-        if (beamOffsetOn && !gfitOn && !AlertTier1.on()) {
-            LOGGER.warning("ALERT useBeamOffsetTable has no effect without hcTier1 or gfit");
+        if (beamOffsetOn && !gfitOn && !AlertTier1.on() && !kfVertex3dOn) {
+            LOGGER.warning("ALERT useBeamOffsetTable has no effect without hcTier1, gfit or kfVertex3d");
             beamOffsetOn = false;
         }
         requireConstants(tableMap);
@@ -413,17 +429,25 @@ public class ALERTEngine extends ReconstructionEngine {
         if (run.get() == 0 || (run.get() != 0 && run.get() != newRun)) {
             run.set(newRun);
             ahdcAdcGainsTable = this.getConstantsManager().getConstants(newRun, "/calibration/alert/ahdc/gains");
-            if (AlertTier1.on()) {
+            if (AlertTier1.on() || kfVertex3dOn) {
                 try {
-                    beam = new CcdbConstants(this::gfitTable).beamXY(newRun);
+                    double[] xy = new CcdbConstants(this::gfitTable).beamXY(newRun);
+                    double[] err = {0.0, 0.0};
+                    if (kfVertex3dOn) {
+                        IndexedTable table = gfitTable(newRun, BEAM_TABLE);
+                        err[0] = 10 * table.getDoubleValue("x_error", 0, 0, 0);
+                        err[1] = 10 * table.getDoubleValue("y_error", 0, 0, 0);
+                    }
+                    beam = new double[] {xy[0], xy[1], err[0], err[1]};
                 } catch (RuntimeException e) {
                     LOGGER.warning("beam table missing for run " + newRun + ", AHDC KF beamline point at the origin: " + e);
-                    beam = new double[] {0.0, 0.0};
+                    beam = new double[] {0.0, 0.0, 0.0, 0.0};
                 }
             }
         }
-        final double beamX = beam[0];
-        final double beamY = beam[1];
+        final double[] runBeam = beam;
+        final double beamX = runBeam[0];
+        final double beamY = runBeam[1];
 
         // ===========================================================================
         // AHDC track-finding pipeline (preclustering, track finder, DOCA, helix fit)
@@ -765,6 +789,14 @@ public class ALERTEngine extends ReconstructionEngine {
             }
         }
 
+        // kfVertex3d replaces the electron vertex above
+        ElectronVertex3d.Constraint vertex3d = null;
+        if (kfVertex3dOn) {
+            vertex3d = ElectronVertex3d.extract(event, runBeam[2], runBeam[3]);
+            vz_electron = vertex3d.vzLabMm;
+            IsVertexDefined = vertex3d.defined;
+        }
+
         /// Read the list of tracks/hits from the banks AHDC::track and AHDC::hits
         DataBank trackBank = event.getBank("AHDC::track");
         DataBank hitBank = event.getBank("AHDC::hits");
@@ -817,6 +849,10 @@ public class ALERTEngine extends ReconstructionEngine {
         boolean IsMC = event.hasBank("MC::Particle");
         double vz_constraint = vz_electron - (IsMC ? 0 : vz_shift); // we don't have the misalignment in simulation, to be checked again !
         for (Track track : AHDC_tracks) {
+            if (vertex3d != null) {
+                track.setBeamlineHit(ElectronVertex3d.beamHit(event, vertex3d, beamX, beamY, vz_constraint));
+                continue;
+            }
             RadialKFHit hit_beam = new RadialKFHit(beamX, beamY, vz_constraint);
             hit_beam.setCenter(beamX, beamY);
             RealMatrix measurementNoise = new Array2DRowRealMatrix(

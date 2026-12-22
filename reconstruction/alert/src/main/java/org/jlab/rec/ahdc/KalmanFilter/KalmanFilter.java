@@ -92,9 +92,11 @@ public class KalmanFilter {
 			  boolean v2FitDone = false;
 			  try {
 			    track.set_kfFailed(false);
-			    /// Initialize state vector
-			    double x0  = beamX;
-			    double y0  = beamY;
+			    KFHit beam_hit = track.getBeamlineHit();
+
+			    /// Initialize state vector, at the point of a 3D vertex hit when there is one
+			    double x0  = (beam_hit instanceof VertexKFHit) ? ((VertexKFHit) beam_hit).getVx() : beamX;
+			    double y0  = (beam_hit instanceof VertexKFHit) ? ((VertexKFHit) beam_hit).getVy() : beamY;
 			    double z0  = (IsVtxDefined && counter < 2) ? vz_constraint : track.get_Z0();
 			    double px0 = track.get_px();
 			    double py0 = track.get_py();
@@ -103,7 +105,6 @@ public class KalmanFilter {
 			    double[]     y   = new double[]{x0, y0, z0, px0, py0, pz0};
 
 			    /// Read list of hits
-				RadialKFHit beam_hit = track.getBeamlineHit();
 			    ArrayList<Hit> AHDC_hits = track.getHits();
 				ArrayList<RadialKFHit> ATOF_hits = track.getATOFHits();
 			
@@ -117,7 +118,7 @@ public class KalmanFilter {
 				KFitter TrackFitter = new KFitter(initialStateEstimate, initialErrorCovariance, propagator, materialHashMap);
 		 	    
 				if (KF_V2) {
-					if (counter == 1 && AHDC_hits.size() >= 3) initialStateEstimate = wireSeed(AHDC_hits, magfield);
+					if (counter == 1 && AHDC_hits.size() >= 3) initialStateEstimate = wireSeed(AHDC_hits, magfield, x0, y0);
 					TrackFitter = fitV2(track, initialStateEstimate, AHDC_hits, beam_hit, propagator);
 					v2FitDone = true;
 				} else
@@ -275,7 +276,7 @@ public class KalmanFilter {
 			  }
 			}//end of loop on track candidates
 	}
-	private KFitter fitV2(Track track, RealVector start, ArrayList<Hit> hits, RadialKFHit beamHit, Propagator propagator) throws Exception {
+	KFitter fitV2(Track track, RealVector start, ArrayList<Hit> hits, KFHit beamHit, Propagator propagator) throws Exception {
 		if (hits.isEmpty()) {
 			throw new IllegalStateException("no hits");
 		}
@@ -326,7 +327,7 @@ public class KalmanFilter {
 			backward.correct(beamHit);
 			state = backward.getStateEstimationVector();
 		}
-		// beamline hit measures r always and z only when an electron vertex is available
+		// beamline hit measures r always (x and y of a 3D vertex hit count once) and z only when an electron vertex is available
 		int nBeam = 1 + (beamHit.getMeasurementNoiseMatrix().getEntry(2, 2) < 1e6 ? 1 : 0);
 		if (atofHit != null) nBeam += 2; // phi and z (r is fixed by the propagation to the hit radius)
 		double nHits = 0;
@@ -344,17 +345,17 @@ public class KalmanFilter {
 	/**
 	 * Seed from the wire lines alone. For each trial track line z(r) = z0 + r*cot(theta) take every hit wire's
 	 * phi at that z and fit phi(r) = phi0 + slope*r; keep the trial with the smallest transverse residual.
-	 * phi0 is the direction at the beamline and |slope| = 1/(2R) gives pT. The z0 range is the vertex
+	 * phi0 is the direction at the beamline point (xb, yb) and |slope| = 1/(2R) gives pT. The z0 range is the vertex
 	 * constraint +-30 mm when one is defined, otherwise the whole chamber.
 	 */
-	private RealVector wireSeed(ArrayList<Hit> hits, double magfield) {
+	private RealVector wireSeed(ArrayList<Hit> hits, double magfield, double xb, double yb) {
 		int n = hits.size();
 		double[] ox = new double[n], oy = new double[n], oz = new double[n], dx = new double[n], dy = new double[n], dz = new double[n], r = new double[n];
 		for (int i = 0; i < n; i++) {
 			Line3D w = hits.get(i).getLine();
 			ox[i] = w.origin().x(); oy[i] = w.origin().y(); oz[i] = w.origin().z();
 			dx[i] = w.end().x() - ox[i]; dy[i] = w.end().y() - oy[i]; dz[i] = w.end().z() - oz[i];
-			r[i] = Math.hypot(w.midpoint().x() - beamX, w.midpoint().y() - beamY);
+			r[i] = Math.hypot(w.midpoint().x() - xb, w.midpoint().y() - yb);
 		}
 		double zlo = IsVtxDefined ? vz_constraint - 30 : -250, zhi = IsVtxDefined ? vz_constraint + 30 : 250, zstep = IsVtxDefined ? 5 : 10;
 		double best = Double.POSITIVE_INFINITY, bestZ0 = 0, bestCot = 0, bestPhi0 = 0, bestSlope = 0;
@@ -365,7 +366,7 @@ public class KalmanFilter {
 				for (int i = 0; i < n; i++) {
 					double t = (z0 + r[i] * cot - oz[i]) / dz[i];
 					if (t < -0.05 || t > 1.05) cost += 100; // track leaves the chamber before this layer
-					double p = Math.atan2(oy[i] + t * dy[i] - beamY, ox[i] + t * dx[i] - beamX);
+					double p = Math.atan2(oy[i] + t * dy[i] - yb, ox[i] + t * dx[i] - xb);
 					if (i > 0) p = phi[0] + Math.IEEEremainder(p - phi[0], 2 * Math.PI);
 					phi[i] = p;
 					s += 1; sr += r[i]; srr += r[i] * r[i]; sp += p; srp += r[i] * p;
@@ -381,7 +382,7 @@ public class KalmanFilter {
 		// curvature is unmeasured at this stage, so start stiff and let the fit find it.
 		double R = bestSlope * Math.signum(magfield) < 0 ? 1 / (2 * Math.abs(bestSlope)) : 200;
 		double pt = Math.max(80, Math.min(900, 0.03 * Math.abs(magfield) * R)); // MeV, R in mm
-		return new ArrayRealVector(new double[]{beamX, beamY, bestZ0, pt * Math.cos(bestPhi0), pt * Math.sin(bestPhi0), pt * bestCot});
+		return new ArrayRealVector(new double[]{xb, yb, bestZ0, pt * Math.cos(bestPhi0), pt * Math.sin(bestPhi0), pt * bestCot});
 	}
 
 	/**
