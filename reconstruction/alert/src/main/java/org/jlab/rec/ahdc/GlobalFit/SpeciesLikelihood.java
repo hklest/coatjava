@@ -101,7 +101,7 @@ public final class SpeciesLikelihood {
 		tv.hAdc = Arrays.copyOf(va, nh);
 		tv.hPed = Arrays.copyOf(vp, nh);
 		try {
-			return w.builder.build(r, tv, ev, half, dx, dx.docaMedian, w.hits) == SpeciesHitBuilder.OK;
+			return w.builder.build(r, tv, ev, half, dx, w.hits) == SpeciesHitBuilder.OK;
 		} finally {
 			for (int k = 0; k < nh; k++) r.hitKind[k] = sk[k];
 		}

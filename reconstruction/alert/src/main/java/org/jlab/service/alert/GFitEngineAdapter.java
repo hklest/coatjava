@@ -317,7 +317,7 @@ final class GFitEngineAdapter {
         final SpeciesLikelihood like;
         final AtofPositionTable[] timeTab;
         final SwitchConstants.TimeChannels tc;
-        /** decision rule of the run (null: no gfit_species_rule table, no refits and no label). */
+        /** decision rule of the run (null: no gfit_species_rule or gfit_position table, no refits and no label). */
         final SpeciesRule rule;
 
         SpeciesStage(SpeciesLikelihood like, AtofPositionTable[] timeTab, SwitchConstants.TimeChannels tc, SpeciesRule rule) {
@@ -337,8 +337,6 @@ final class GFitEngineAdapter {
         final SwitchConstants.TimeChannels tc;
         /** vertex prior of the run (null with gfitSpecies off or without the table). */
         final VertexPrior prior;
-        /** species scoring of the run (null without gfitSpecies auto). */
-        SpeciesStage species;
         final AtomicLong autoEvents = new AtomicLong(), autoWedges = new AtomicLong();
 
         RunContext(int run, AlertDCDetector det, List<String> missing, Fits fits, Fits fitsLow, IndexedTable t0, IndexedTable t2d,
@@ -438,7 +436,6 @@ final class GFitEngineAdapter {
                         + String.join(", ", missing));
             }
             c = new RunContext(run, det, missing, fits, fitsLow, t0, t2d, WEDGES_THRESH, tc, prior);
-            c.species = stage;
             ctx = c;
             return c;
         }
@@ -486,6 +483,10 @@ final class GFitEngineAdapter {
         if (!like.hasDedx()) off.add("no species dE/dx constants (gfit_species_dedx, gfit_species_floor, gfit_species_response): ll_dedx is NaN");
         if (!noTime.isEmpty()) off.add("no ATOF time constants (" + String.join(", ", noTime) + "): ll_tof is 0");
         if (rule == null) off.add("no " + CcdbConstants.SPECIES_RULE + " table: no hypothesis is refitted and no label is made (AHDC::gparticle pid 0)");
+        if (noTime.contains(CcdbConstants.ATOF_POSITION)) {      // without it the wedge veto of He4 cannot work
+            rule = null;
+            off.add("no " + CcdbConstants.ATOF_POSITION + " table: no He4 wedge veto, so nothing is refitted or labelled (status bit 64)");
+        }
         if (!off.isEmpty() && reportedTerms.add("species " + run))
             LOGGER.warning("ALERT gfitSpecies auto, run " + run + ": " + String.join("; ", off));
         return new SpeciesStage(like, tt, tcs, rule);
@@ -606,12 +607,12 @@ final class GFitEngineAdapter {
                 if (ev.aEnergy == null) ev.aEnergy = atofEnergy(event);
                 AtofTimeCorrection.correct(ev, c.tc, run);
             }
-            if (c.species != null && c.species.tc != null) {
+            if (activeFits.species != null && activeFits.species.tc != null) {
                 double[] e0 = ev.aEnergy, t0s = ev.aTime;
                 try {
                     if (e0 == null) ev.aEnergy = atofEnergy(event);
                     ev.aTime = null;
-                    AtofTimeCorrection.correct(ev, c.species.tc, run);
+                    AtofTimeCorrection.correct(ev, activeFits.species.tc, run);
                     ev.aTimeSp = ev.aTime;
                 } catch (RuntimeException e) {
                     LOGGER.log(Level.FINE, "ALERT species time correction failed", e);

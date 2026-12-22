@@ -19,7 +19,7 @@ final class SpeciesDedxKernel {
 		return (h.adcCorr[i] > 0 || h.sat[i]) && Double.isFinite(h.lnG[i]);
 	}
 
-	/** number of hits that enter the likelihood . */
+	/** number of hits that enter the likelihood. */
 	static int nUsed(SpeciesHitSet h) {
 		int n = 0;
 		for (int i = 0; i < h.n; i++) if (used(h, i)) n++;
@@ -105,7 +105,7 @@ final class SpeciesDedxKernel {
 		return -s;
 	}
 
-	/** with the hypothesis' range tables: kinetic energy [MeV] after the grammage X [g/cm2] from tvert [MeV]; 0 if stopped. */
+	/** kinetic energy [MeV] after the grammage X [g/cm2] from tvert [MeV], with the hypothesis' range tables; 0 if stopped. */
 	private static double tHit(SpeciesDedxTables t, double tvert, double x) {
 		double r0 = t.st.rangeG(StoppingTables.GAS, tvert * t.mscale) / t.mscale;
 		double rr = r0 - x;

@@ -81,8 +81,7 @@ final class SpeciesDedxTables {
 			for (int b = 0; b < NY; b++) phi[a * NY + b] = ndtr((tg + yc[b]) / w);
 		}
 		final double[][] vav = sp.z == 2 ? vavilovRows(sp, t) : null;
-		final boolean[] isVav = vav == null ? null : vavMask(sp, t);
-		final double[] lnbgAx = LNBG_AX, lnchAx = LNCH_AX;
+		final boolean[] isVav = vav == null ? null : vavMask(t);
 		Landau.cdfLambda(0.0);  // initialise the Landau table before the parallel region
 		IntStream.range(0, NB * NC).parallel().forEach(cell -> {
 			int ib = cell / NC, ic = cell % NC;
@@ -90,14 +89,14 @@ final class SpeciesDedxTables {
 			if (isVav != null && isVav[cell]) {
 				System.arraycopy(vav[cell], 0, p, 0, NY);
 			} else {
-				landauRow(t, Math.exp(lnbgAx[ib]), Math.exp(lnchAx[ic]), ye, p);
+				landauRow(t, Math.exp(LNBG_AX[ib]), Math.exp(LNCH_AX[ic]), ye, p);
 			}
 			finishCell(t, cell, p, p2, fold, ker, kh, s, phi, ye);
 		});
 		return t;
 	}
 
-	// ------------------------------------------------------------------------------------------------------------------ physics 
+	// ------------------------------------------------------------------------------------------------------------------ physics
 	/** xi [MeV] of a chord [mm] of gas at velocity beta (PDG 34.12). */
 	static double xi(double beta, double z2, double zoa, double chord) {
 		double b2 = beta * beta;
@@ -139,7 +138,7 @@ final class SpeciesDedxTables {
 		}
 	}
 
-	/** smear, normalise, stretch and finish one cell . p holds the raw bin probabilities. */
+	/** smear, normalise, stretch and finish one cell. p holds the raw bin probabilities. */
 	private static void finishCell(SpeciesDedxTables t, int cell, double[] p, double[] p2, double[] fold, double[] ker, int kh, double s, double[] phi,
 		double[] ye) {
 		// P = max(convolve(P, ker, 'same'), 0)
@@ -228,7 +227,7 @@ final class SpeciesDedxTables {
 	private static final Map<Species, double[][]> VAV_ROWS = new EnumMap<>(Species.class);
 
 	/** cells that are rebuilt: Delta_p > 0 and Wmax / Delta_p < WR_MIN. */
-	private static boolean[] vavMask(Species sp, SpeciesDedxTables t) {
+	private static boolean[] vavMask(SpeciesDedxTables t) {
 		boolean[] m = new boolean[NB * NC];
 		for (int ib = 0; ib < NB; ib++) {
 			double bg = Math.exp(LNBG_AX[ib]), beta = bg / Math.sqrt(1 + bg * bg);
@@ -249,7 +248,7 @@ final class SpeciesDedxTables {
 	private static synchronized double[][] vavilovRows(Species sp, SpeciesDedxTables t) {
 		double[][] rows = VAV_ROWS.get(sp);
 		if (rows != null) return rows;
-		final boolean[] mask = vavMask(sp, t);
+		final boolean[] mask = vavMask(t);
 		final double[] ye = new double[NY + 1];
 		for (int k = 0; k <= NY; k++) ye[k] = Y0 - 0.5 * DY + DY * k;
 		final double[][] out = new double[NB * NC][];

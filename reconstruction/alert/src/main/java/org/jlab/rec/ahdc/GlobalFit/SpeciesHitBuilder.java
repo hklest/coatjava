@@ -50,10 +50,10 @@ final class SpeciesHitBuilder {
 	 * list; only kind 0 hits with a row are used). {@code t.hAdc}, {@code t.hPed} and {@code t.hm}
 	 * (the bank doca [mm]) are per hit, indexed like the result's hit list (original hits first); the waveform type of a hit is
 	 * {@code ev.rWf[t.hrow[k]]} (indexed by AHDC::adc row). {@code half} is the track's half
-	 * (tag parity, GFitEvent.half); {@code docaMedian} is the run's median on-track hit doca (class comment; 0 when the table is empty).
+	 * (tag parity, GFitEvent.half).
 	 * Fills {@code out} (cleared first) and returns {@link #OK}, or another status with {@code out} empty.
 	 */
-	int build(GFitResult r, GFitTrack t, GFitEvent ev, int half, SpeciesDedxConstants c, double docaMedian, SpeciesHitSet out) {
+	int build(GFitResult r, GFitTrack t, GFitEvent ev, int half, SpeciesDedxConstants c, SpeciesHitSet out) {
 		out.clear();
 		if (r.status != 0) return FIT_FAILED;
 		if (t.hAdc == null || t.hPed == null || ev.rWf == null) return NO_INPUT;
@@ -103,8 +103,8 @@ final class SpeciesHitBuilder {
 			double th = (Math.sqrt(pr * pr + M * M) - M) * 1e3;
 			out.cLi[m] = xLi[q];
 			out.cPath[m] = xPath[q];
-			out.cX[m] = (tab.rangeG(StoppingTables.GAS, dh.tVert) - tab.rangeG(StoppingTables.GAS, Math.max(th, 1e-3))) / 1.0;
-			out.cLnG[m] = lnGain(f3, xLi[q], docaMedian, 0.0, xPath[q], zt) - norm;
+			out.cX[m] = (tab.rangeG(StoppingTables.GAS, dh.tVert) - tab.rangeG(StoppingTables.GAS, Math.max(th, 1e-3)));
+			out.cLnG[m] = lnGain(f3, xLi[q], c.docaMedian, 0.0, xPath[q], zt) - norm;
 			m++;
 		}
 		out.m = m;

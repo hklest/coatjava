@@ -20,7 +20,7 @@ public final class SpeciesScores {
 
 	/** per-hypothesis status of the decision ({@link SpeciesFit#run}): fitted under the hypothesis, pruned by the score window, vetoed by a wedge hit, fit failed. */
 	public static final int FITTED = 0, PRUNED = 1, VETOED = 2, FAILED = 3;
-	/** pidStatus bits: no calibrated time, no dE/dx, wedge hit (He4 vetoed), Z2 test passed but the call was blocked, best score is a scaled hypothesis,
+	/** pidStatus bits: no time of flight in the call, no dE/dx, wedge hit (He4 vetoed), Z2 test passed but the call was blocked, best score is a scaled hypothesis,
 	 *  Z2 call with s[He3] >= s[He4], no label. */
 	public static final int PID_NO_TIME = 1, PID_NO_DEDX = 2, PID_WEDGE = 4, PID_Z2_BLOCKED = 8, PID_SCALED_BEST = 16, PID_HE3_LIKE = 32, PID_NO_LABEL = 64;
 

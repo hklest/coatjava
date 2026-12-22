@@ -1,5 +1,6 @@
 package org.jlab.service.alert;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
@@ -11,6 +12,10 @@ import org.jlab.io.base.DataBank;
 import org.jlab.io.base.DataEvent;
 import org.jlab.rec.ahdc.GlobalFit.CcdbConstants;
 import org.jlab.rec.ahdc.GlobalFit.GFitConfig;
+import org.jlab.rec.ahdc.GlobalFit.GFitEvent;
+import org.jlab.rec.ahdc.GlobalFit.GFitResult;
+import org.jlab.rec.ahdc.GlobalFit.GFitTrack;
+import org.jlab.rec.ahdc.GlobalFit.GFitWorkspace;
 import org.jlab.rec.ahdc.GlobalFit.MaterialStack;
 import org.jlab.rec.ahdc.GlobalFit.Species;
 import org.jlab.rec.ahdc.GlobalFit.SpeciesScores;
@@ -138,5 +143,49 @@ public class GFitSpeciesAutoTest {
         assertEquals(0.3f, b.getFloat("px", 2), 1e-6f);
         assertEquals(SpeciesScores.PID_NO_LABEL, b.getShort("status", 3));
         assertTrue(Float.isNaN(b.getFloat("px", 3)) && Float.isNaN(b.getFloat("vt", 3)));
+    }
+
+    /** scoring the tracks, also when it throws for one, leaves the fit rows as they are without it. */
+    @Test
+    public void scoringLeavesTheFitRows() throws IllegalAccessException {
+        GFitEngineAdapter.TrackFit toy = new GFitEngineAdapter.TrackFit() {
+            @Override
+            public int fit(GFitTrack t, GFitEvent ev, boolean zPrior, GFitWorkspace ws, GFitResult out) {
+                out.u[2] = Math.log(0.1 * t.trackid);
+                out.u[4] = 1.0;
+                out.cost = t.trackid;
+                out.nh = t.nHits();
+                return 0;
+            }
+
+            @Override
+            public int[] atof(GFitResult r, GFitEvent ev, GFitEngineAdapter.Scratch s) { return new int[] {3, 1, 4}; }
+
+            @Override
+            public double[] beam() { return new double[2]; }
+
+            @Override
+            public boolean score(GFitTrack t, GFitEvent ev, GFitEngineAdapter.Scratch s, SpeciesScores out) {
+                if (t.trackid == 2) throw new IllegalStateException("toy");
+                out.ok = true;
+                return true;
+            }
+        };
+        GFitTrack[] t = new GFitTrack[3];
+        for (int k = 0; k < 3; k++)
+            t[k] = new GFitTrack(k + 1, new int[3], new double[3], new double[3], new double[3], new int[3], new int[3], new int[3], 0, 0.3, 1, 0);
+        GFitEngineAdapter.Row[] plain = new GFitEngineAdapter.Row[3], scored = new GFitEngineAdapter.Row[3];
+        SpeciesScores[] scores = new SpeciesScores[3];
+        GFitEngineAdapter.fitTracks(toy, t, new int[3], new GFitEvent(), true, new GFitEngineAdapter.Scratch(), plain);
+        GFitEngineAdapter.fitTracks(toy, t, new int[3], new GFitEvent(), true, new GFitEngineAdapter.Scratch(), scored, scores, null);
+        assertTrue(scores[0].ok && scores[1] == null && scores[2].ok);
+        for (int k = 0; k < 3; k++) {
+            for (java.lang.reflect.Field f : GFitEngineAdapter.Row.class.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                Object a = f.get(plain[k]), b = f.get(scored[k]);
+                if (a instanceof double[]) assertArrayEquals(f.getName(), (double[]) a, (double[]) b, 0.0);
+                else assertEquals(f.getName(), a, b);
+            }
+        }
     }
 }

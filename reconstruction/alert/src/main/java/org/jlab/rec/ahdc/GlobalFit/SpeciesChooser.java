@@ -40,7 +40,7 @@ public final class SpeciesChooser {
 		}
 	}
 
-	/** log(exp(a) + exp(b)); -infinity for two -infinity . */
+	/** log(exp(a) + exp(b)); -infinity for two -infinity. */
 	static double lse(double a, double b) {
 		double m = Math.max(a, b);
 		if (m == Double.NEGATIVE_INFINITY) return m;
