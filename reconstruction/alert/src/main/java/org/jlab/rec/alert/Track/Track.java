@@ -57,34 +57,6 @@ public class Track {
 		this.path = helixFitObject.get_path();
 	}
 
-	/**
-	 * Sets the z and pz variances of the {@link #getErrorCovarianceMatrix() error covariance matrix} from a straight line
-	 * z(r) through the stereo z errors of clusters at two or more radii; the matrix is kept when no cluster has a finite
-	 * error. Call after {@link #setPositionAndMomentum}.
-	 */
-	public void setStereoSeedCovariance() {
-		double s0 = 0.0, s1 = 0.0, s2 = 0.0;
-		for (AHDCCluster cluster : candidate.get_Clusters()) {
-			double sigmaZ = cluster.get_ZError();
-			if (!Double.isFinite(sigmaZ) || sigmaZ <= 0.0) continue;
-			double w = 1.0 / (sigmaZ * sigmaZ);
-			double r = cluster.get_Radius();
-			s0 += w;
-			s1 += w * r;
-			s2 += w * r * r;
-		}
-		double determinant = s0 * s2 - s1 * s1;
-		if (determinant <= 0.0) return;
-		double zVariance = s2 / determinant;
-		double slopeVariance = s0 / determinant;
-		double pt = Math.hypot(px0, py0);
-		double pzVariance = pt * pt * slopeVariance;
-		if (Double.isFinite(zVariance) && Double.isFinite(pzVariance) && zVariance > 0.0 && pzVariance > 0.0) {
-			errorCovarianceMatrix.setEntry(2, 2, zVariance);
-			errorCovarianceMatrix.setEntry(5, 5, pzVariance);
-		}
-	}
-
 	public void setPositionAndMomentumVec(double[] x) {
 		this.x0  = x[0];
 		this.y0  = x[1];

@@ -113,14 +113,18 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  * key off it is the stock fit. The fit is for protons only, with the energy loss of a hydrogen gas target. With {@code useStatusTable: "true"}
  * in the global section, the recovery also leaves out the AHDC channels that the status table masks.
  *
- * With {@code helixStereoErrors: "true"}: (1) a cluster with only one stereo layer gives no helix point, so a track with fewer
- * than 3 points keeps zero parameters in AHDC::track; (2) the helix points are weighted by the inverse stereo z variance, in the
- * point selection and in the fit (AHDC::docaclusters weight); (3) the z and pz variances of the helix-fit track are set from the
- * stereo z errors; the Kalman filter rebuilds its tracks from the banks and does not read them; (4) the classical cluster finder
- * (CV_Distance, CV_Hough and the fallbacks of the AI finders) rejects a stereo pair whose layers cross outside
- * z = [-198, 172.5] mm; (5) without {@code hcTier1}, the Kalman filter measures the doca with the left/right sign of the state
- * once the state is one doca error from the wire, which leaves the update itself unchanged. With {@code hcTier1} on, (1), (2),
- * (4) act (the Kalman filter then takes its start state from the wires, not from the helix fit) and (5) does not.
+ * With {@code helixStereoErrors: "true"}:
+ * <ul>
+ * <li>a cluster with only one stereo layer gives no helix point, so a track with fewer than 3 points keeps zero parameters in
+ * AHDC::track (every Mode);</li>
+ * <li>the helix points are weighted by the inverse stereo z variance, in the point selection and in the fit, and so is the
+ * AHDC::docaclusters weight (every Mode);</li>
+ * <li>the classical cluster finder rejects a stereo pair whose layers cross outside z = [-198, 172.5] mm. It runs with Mode
+ * CV_Distance and CV_Hough, in the AI_MLP fallback for events with more than 300 hits and, only with {@code hcTier1}, in the
+ * AI_GNN fallback; the AI_GNN and AI_MLP track finding itself is not affected.</li>
+ * </ul>
+ * All three act with and without {@code hcTier1}. With it, the Kalman filter takes its start state from the wires when a track
+ * has at least 3 hits, so the helix fit changes affect it less.
  *
  * The master key {@code hcTier1: "true"} (global section of the YAML, see {@link AlertTier1}; off by default) turns on the
  * high-occupancy reconstruction changes of this engine: the beam position of the run in the Kalman filter (CCDB table
@@ -561,7 +565,6 @@ public class ALERTEngine extends ReconstructionEngine {
                     case AHDC_VERTEX:
                     default:
                         track.setPositionAndMomentum(h.helix_fit_with_doca_selection(docaClusters, 1, helixStereoErrors));
-                        if (helixStereoErrors) track.setStereoSeedCovariance();
                         break;
                 }
             }
@@ -844,7 +847,6 @@ public class ALERTEngine extends ReconstructionEngine {
                     Hit hit = new Hit(id, superlayer, layer, wire, doca, adc/gainCorr, time);
                     hit.setWirePosition(AHDC);
                     hit.setTrackId(trackid);
-                    hit.setSignedMeasurement(helixStereoErrors);
                     hit.setADC(adc);
                     hit.setToT(tot);
                     AHDC_hits.add(hit);

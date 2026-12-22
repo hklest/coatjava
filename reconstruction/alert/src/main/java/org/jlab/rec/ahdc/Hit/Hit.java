@@ -37,7 +37,6 @@ public class Hit implements Comparable<Hit>, KFHit {
 	private int	trackId;
 	private boolean dafOn = false; // KF DAF: measurement is the weighted mixture of +-doca on the signed distance
 	private double  dafPlus, dafMinus;
-	private boolean signedMeasurement = false; // KF without hcTier1: signed doca, side of the current state
 
     //updated constructor with ADC
 	/**
@@ -218,15 +217,6 @@ public class Hit implements Comparable<Hit>, KFHit {
 		return Math.copySign(closest.length(), cross == 0.0 ? 1.0 : cross);
 	}
 
-	/** Without hcTier1, measure the doca with the left/right sign of the state when it is at least one doca error from the wire. */
-	public void setSignedMeasurement(boolean on) {signedMeasurement = on;}
-
-	private boolean useLeftRight(RealVector x) {
-		if (!signedMeasurement || AlertTier1.on()) return false;
-		return distance(new Point3D(x.getEntry(0), x.getEntry(1), x.getEntry(2)))
-				>= Math.sqrt(getMeasurementNoiseMatrix().getEntry(0, 0));
-	}
-
 	/** DAF assignment probabilities of the two sides (the rest is the outlier hypothesis). */
 	public void setDafWeights(double plus, double minus) {dafOn = true; dafPlus = plus; dafMinus = minus;}
 	public void clearDafWeights() {dafOn = false;}
@@ -261,7 +251,7 @@ public class Hit implements Comparable<Hit>, KFHit {
 	@Override
 	public RealVector getProjectionVector(RealVector x) {
 		Point3D point = new Point3D(x.getEntry(0), x.getEntry(1), x.getEntry(2));
-		double d = dafOn || useLeftRight(x) ? signedDistance(point) : this.distance(point);
+		double d = dafOn ? signedDistance(point) : this.distance(point);
 		return MatrixUtils.createRealVector(new double[]{d});
 	}
 
@@ -269,8 +259,7 @@ public class Hit implements Comparable<Hit>, KFHit {
 	public RealVector getInnovationVector(RealVector x) {
 		RealVector predicted = getProjectionVector(x);
 		double w = dafPlus + dafMinus;
-		double measured = dafOn ? (w > 0 ? (dafPlus - dafMinus) / w * this.doca : 0)
-				: useLeftRight(x) ? Math.signum(signedDistance(x)) * this.doca : this.doca;
+		double measured = dafOn ? (w > 0 ? (dafPlus - dafMinus) / w * this.doca : 0) : this.doca;
 		return new ArrayRealVector(new double[]{measured - predicted.getEntry(0)});
 	}
 

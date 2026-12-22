@@ -5,14 +5,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
-import java.lang.reflect.Field;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import org.apache.commons.math3.linear.ArrayRealVector;
-import org.apache.commons.math3.linear.MatrixUtils;
-import org.apache.commons.math3.linear.RealMatrix;
-import org.apache.commons.math3.linear.RealVector;
 import org.jlab.geom.prim.Line3D;
 import org.jlab.rec.ahdc.AHDCCluster.AHDCCluster;
 import org.jlab.rec.ahdc.AHDCCluster.AHDCClusterFinder;
@@ -21,13 +15,7 @@ import org.jlab.rec.ahdc.DocaCluster.DocaClusterRefiner;
 import org.jlab.rec.ahdc.HelixFit.HelixFitJava;
 import org.jlab.rec.ahdc.HelixFit.HelixFitObject;
 import org.jlab.rec.ahdc.Hit.Hit;
-import org.jlab.rec.ahdc.KalmanFilter.KFitter;
-import org.jlab.rec.ahdc.KalmanFilter.Propagator;
-import org.jlab.rec.ahdc.KalmanFilter.RungeKutta4;
 import org.jlab.rec.ahdc.PreCluster.PreCluster;
-import org.jlab.rec.alert.AlertTier1;
-import org.jlab.rec.alert.Track.Track;
-import org.jlab.rec.alert.Track.TrackCandidate;
 import org.junit.Test;
 
 /** The parts of the ALERT helixStereoErrors switch, on synthetic input. */
@@ -110,62 +98,5 @@ public class HelixStereoErrorsTest {
         assertArrayEquals(equal, helix(false, 5, 1, 0.2, 1), 0.0);
         assertArrayEquals(equal, helix(true, 1, 1, 1, 1), 0.0);
         assertNotEquals(equal[0], helix(true, 5, 1, 0.2, 1)[0], 1e-6);
-    }
-
-    @Test
-    public void seedCovarianceFromStereoZErrors() {
-        Track track = new Track(new TrackCandidate(new ArrayList<AHDCCluster>()));
-        track.setPositionAndMomentumVec(new double[]{0, 0, 0, 300, 400, 100});
-        RealMatrix before = track.getErrorCovarianceMatrix().copy();
-        track.setStereoSeedCovariance(); // no cluster
-        assertEquals(before, track.getErrorCovarianceMatrix());
-        track.get_Clusters().add(pair(30, 2.0, 50));
-        track.get_Clusters().add(pair(50, 2.0, 50));
-        track.setStereoSeedCovariance();
-        double v = sigmaZ(50) * sigmaZ(50);
-        RealMatrix expected = before.copy();
-        expected.setEntry(2, 2, v * (30 * 30 + 50 * 50) / (20 * 20));
-        expected.setEntry(5, 5, 500 * 500 * 2 * v / (20 * 20));
-        for (int i = 0; i < 6; i++) assertArrayEquals(expected.getRow(i), track.getErrorCovarianceMatrix().getRow(i), 1e-6);
-    }
-
-    /** A hit on a straight wire along z through (30, 0). */
-    private static Hit wireHit(boolean signed) throws ReflectiveOperationException {
-        Hit hit = new Hit(1, 1, 1, 1, 0.8, 200, 100);
-        Field line = Hit.class.getDeclaredField("wireLine");
-        line.setAccessible(true);
-        line.set(hit, new Line3D(30, 0, -150, 30, 0, 150));
-        hit.setSignedMeasurement(signed);
-        return hit;
-    }
-
-    private static RealVector state(double y) {
-        return new ArrayRealVector(new double[]{30, y, 0, 100, 10, 50});
-    }
-
-    private static RealVector update(Hit hit, RealVector start) {
-        Propagator propagator = new Propagator(new RungeKutta4(null, 6, new double[]{0, 0, 0.005}));
-        KFitter fitter = new KFitter(start, MatrixUtils.createRealIdentityMatrix(6), propagator, new HashMap<>());
-        fitter.correct(hit);
-        return fitter.getStateEstimationVector();
-    }
-
-    @Test
-    public void leftRightSign() throws ReflectiveOperationException {
-        Hit off = wireHit(false), on = wireHit(true);
-        RealVector x = state(-1); // one mm from the wire, on the negative side
-        assertEquals(1.0, off.getProjectionVector(x).getEntry(0), 1e-9);
-        assertEquals(-1.0, on.getProjectionVector(x).getEntry(0), 1e-9);
-        assertEquals(-0.2, off.getInnovationVector(x).getEntry(0), 1e-9);
-        assertEquals(0.2, on.getInnovationVector(x).getEntry(0), 1e-9);
-        assertArrayEquals(update(off, x).toArray(), update(on, x).toArray(), 0.0); // the sign cancels in the update
-        assertEquals(0.05, on.getProjectionVector(state(-0.05)).getEntry(0), 1e-9); // within the doca error: unsigned
-        try {
-            AlertTier1.set(true);
-            assertEquals(1.0, on.getProjectionVector(x).getEntry(0), 1e-9);
-            assertEquals(-0.2, on.getInnovationVector(x).getEntry(0), 1e-9);
-        } finally {
-            AlertTier1.set(false);
-        }
     }
 }
