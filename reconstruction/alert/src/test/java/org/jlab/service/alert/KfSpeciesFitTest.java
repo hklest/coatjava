@@ -115,7 +115,6 @@ public class KfSpeciesFitTest {
             AlertTier1.set(tier1);
             double right = ratio(truth, truth, p), asProton = ratio(truth, proton, p);
             String m = "pid " + pid + " hcTier1 " + tier1 + ": own " + right + ", proton " + asProton;
-            System.out.println(m);
             assertTrue(m, Math.abs(right - 1) < Math.abs(asProton - 1));
             assertEquals(m, 1, right, 0.08);
         }

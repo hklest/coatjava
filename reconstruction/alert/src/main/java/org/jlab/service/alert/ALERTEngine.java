@@ -120,7 +120,8 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  * starts from the first-pass momentum times the charge number Z, uses the mass and charge of the hypothesis, also for the flight
  * time of the {@code hcTier1} ATOF wedge selection, and px, py, pz of AHDC::kftrack (and the momenta p_drift and atof_s*_p) are
  * the full momentum of that particle, not momentum over charge. The global fit of {@code gfit} stays a proton fit: its seed
- * from AHDC::kftrack is divided by Z, but a status 5 row of AHDC::gtrack holds the Kalman-filter momentum as it is.
+ * from AHDC::kftrack is divided by Z. The particle-identification network that runs after the Kalman filter also gets the full
+ * momentum. A status 5 row of AHDC::gtrack holds the Kalman-filter momentum as it is.
  *
  * The master key {@code hcTier1: "true"} (global section of the YAML, see {@link AlertTier1}; off by default) turns on the
  * high-occupancy reconstruction changes of this engine: the beam position of the run in the Kalman filter (CCDB table
