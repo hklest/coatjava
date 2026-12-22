@@ -120,12 +120,16 @@ public class ALERTEngineConfigTest {
         assertFalse(absent.isKfAtofChi2Gate());
         assertTrue(Double.isNaN(absent.getKfSeedPtMax()));
         assertTrue(Double.isNaN(absent.getKfWallUm()));
+        assertTrue(Double.isNaN(absent.getKfSeedZSigma()));
+        assertEquals(3.5, configured(Map.of("kfSeedZSigma", " 3.5 "), ok).getKfSeedZSigma(), 0.0);
+        assertTrue(ok[0]);
         ALERTEngine engine = configured(Map.of("kfAtofChi2Gate", "true", "kfSeedPtMax", " 1500 ", "kfWallUm", "55"), ok);
         assertTrue(ok[0]);
         assertTrue(engine.isKfAtofChi2Gate());
         assertEquals(1500.0, engine.getKfSeedPtMax(), 0.0);
         assertEquals(55.0, engine.getKfWallUm(), 0.0);
-        String[][] bad = {{"kfAtofChi2Gate", "yes", ""}, {"kfSeedPtMax", "80", "abc", "NaN", "Infinity", ""},
+        String[][] bad = {{"kfSeedZSigma", "0", "-1", "100", "NaN", "abc", ""},
+            {"kfAtofChi2Gate", "yes", ""}, {"kfSeedPtMax", "80", "abc", "NaN", "Infinity", ""},
             {"kfWallUm", "0", "-1", "1000", "NaN", "abc"}};
         for (String[] key : bad) {
             for (int i = 1; i < key.length; i++) {

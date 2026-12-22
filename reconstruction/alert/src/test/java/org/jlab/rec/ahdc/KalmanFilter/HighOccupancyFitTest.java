@@ -163,6 +163,24 @@ public class HighOccupancyFitTest {
         assertEquals(100, Math.hypot(capped.getEntry(3), capped.getEntry(4)), 1e-9);
     }
 
+    /** The track starts at z = 20 mm and the vertex says 80 mm: only a widened window reaches it. */
+    @Test
+    public void wireSeedZWindow() {
+        ArrayList<Hit> hits = hits(200, 1.4, 2.6, 20, FIELD);
+        double[] z = new double[3];
+        double[] sigma = {Double.NaN, 8, 20}; // NaN: no key; 8 mm gives the 45 mm floor, 20 mm gives 70 mm
+        for (int i = 0; i < 3; i++) {
+            KalmanFilter kf = filter();
+            kf.set_vz_constraint(80);
+            kf.set_vertex_flag(true);
+            if (i > 0) kf.set_seed_z_window(3.5, sigma[i]);
+            z[i] = kf.wireSeed(hits, FIELD).getEntry(2);
+        }
+        assertTrue("fixed window " + z[0], z[0] >= 50);
+        assertTrue("floor " + z[1], z[1] >= 35 && z[1] < 50);
+        assertEquals(20, z[2], 10);
+    }
+
     /** The wall changes the fit, and the propagation after the fit that gives p_drift crosses the same wall. */
     @Test
     public void targetWallOfTheFitAndOfThePostFitPropagation() throws Exception {

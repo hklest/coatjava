@@ -64,11 +64,20 @@ public class KalmanFilter {
 
 	// ceiling of the transverse momentum of the wire seed, MeV
 	private double seedPtMax = 900;
+	// half z window of the wire seed about the vertex: k * sigma(vz), NaN = fixed 30 mm
+	private double seedZSigma = Double.NaN;
+	private double vzSigma = 0; // mm
 	// Kapton target wall of the propagation, um; NaN = the default of the Propagator
 	private double wallUm = Double.NaN;
 
 	/** Sets the ceiling of the transverse momentum of the wire seed (MeV, above 80). */
 	public void set_seed_pt_max(double ptMax) {this.seedPtMax = ptMax;}
+
+	/** Scales the half z window of the wire seed to min(250, max(45, k * vzSigmaMm)) mm when a vertex is defined. */
+	public void set_seed_z_window(double k, double vzSigmaMm) {
+		this.seedZSigma = k;
+		this.vzSigma = vzSigmaMm;
+	}
 
 	/** Sets the Kapton target wall thickness of the fit and of the propagation after it (um, above 0). */
 	public void set_wall(double um) {this.wallUm = um;}
@@ -353,7 +362,7 @@ public class KalmanFilter {
 	 * Seed from the wire lines alone. For each trial track line z(r) = z0 + r*cot(theta) take every hit wire's
 	 * phi at that z and fit phi(r) = phi0 + slope*r; keep the trial with the smallest transverse residual.
 	 * phi0 is the direction at the beamline and |slope| = 1/(2R) gives pT. The z0 range is the vertex
-	 * constraint +-30 mm when one is defined, otherwise the whole chamber.
+	 * constraint +-30 mm (or see {@link #set_seed_z_window}) when one is defined, otherwise the whole chamber.
 	 */
 	RealVector wireSeed(ArrayList<Hit> hits, double magfield) {
 		int n = hits.size();
@@ -364,7 +373,8 @@ public class KalmanFilter {
 			dx[i] = w.end().x() - ox[i]; dy[i] = w.end().y() - oy[i]; dz[i] = w.end().z() - oz[i];
 			r[i] = Math.hypot(w.midpoint().x() - beamX, w.midpoint().y() - beamY);
 		}
-		double zlo = IsVtxDefined ? vz_constraint - 30 : -250, zhi = IsVtxDefined ? vz_constraint + 30 : 250, zstep = IsVtxDefined ? 5 : 10;
+		double half = Double.isNaN(seedZSigma) ? 30 : Math.min(250, Math.max(45, seedZSigma * vzSigma));
+		double zlo = IsVtxDefined ? vz_constraint - half : -250, zhi = IsVtxDefined ? vz_constraint + half : 250, zstep = IsVtxDefined ? 5 : 10;
 		double best = Double.POSITIVE_INFINITY, bestZ0 = 0, bestCot = 0, bestPhi0 = 0, bestSlope = 0;
 		double[] phi = new double[n];
 		for (double z0 = zlo; z0 <= zhi; z0 += zstep) {

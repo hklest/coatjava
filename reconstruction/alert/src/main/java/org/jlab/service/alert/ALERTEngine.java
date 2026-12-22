@@ -96,11 +96,12 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  *       useBeamOffsetTable: "false"   # add the ALERT beam offset of CCDB to the beam position in data (only with hcTier1 or gfit)
  *       kfAtofChi2Gate: "false"       # drop the ATOF wedge whose z disagrees with the electron vertex (only with hcTier1)
  *       # kfSeedPtMax: "900"          # optional: ceiling [MeV/c] of the pT of the wire seed, a number above 80 (only with hcTier1)
+ *       # kfSeedZSigma: "3.5"         # optional: half z window of the wire seed in sigma(vz), a number in (0, 100) (only with hcTier1)
  *       # kfWallUm: "60"              # optional: Kapton target wall [um] of the Kalman filter, a number in (0, 1000); absent = 60
  * }</pre>
  *
  * The switches {@code gfit}, {@code gfitRecovery}, {@code useBeamOffsetTable} and {@code kfAtofChi2Gate} accept only "true" or "false", {@code gfitMinHits} a non-negative integer,
- * {@code gfitWallUm} a number in [0, 1000), {@code kfSeedPtMax} a number above 80 and {@code kfWallUm} a number in (0, 1000); any other value
+ * {@code gfitWallUm} a number in [0, 1000), {@code kfSeedPtMax} a number above 80, {@code kfSeedZSigma} a number in (0, 100) and {@code kfWallUm} a number in (0, 1000); any other value
  * stops the engine. Quote every value: a number without quotes aborts the reading of the YAML configuration. With {@code gfit} off the engine
  * output is unchanged and nothing of the fit is loaded. With it on, the fit runs after the second Kalman-filter pass and needs
  * the CCDB table /geometry/beam/position (plus /calibration/alert/ahdc/time_offsets and
@@ -124,6 +125,8 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  * along the Kalman-filter track, differs from the electron vertex by a chi2 above 9. The variance is that of the wedge length, of the
  * vertex and of the extrapolation from the track covariance. Without an electron vertex of finite error every selected wedge is kept.
  * {@code kfSeedPtMax} replaces the 900 MeV/c ceiling of the transverse momentum of the wire seed of the {@code hcTier1} fit.
+ * With {@code kfSeedZSigma} the half z window of that seed about the electron vertex is min(250, max(45, k sigma_vz)) mm instead of
+ * 30 mm; without a vertex of finite error the seed searches the whole chamber, as without the key.
  * {@code kfWallUm} replaces the 60 um Kapton target wall in the propagation of the Kalman filter, during and after the fit, with and
  * without {@code hcTier1}; the global fit has its own {@code gfitWallUm}.
  *
@@ -245,6 +248,8 @@ public class ALERTEngine extends ReconstructionEngine {
     private boolean kfAtofChi2Gate = false;
     /** ceiling [MeV/c] of the pT of the wire seed (YAML kfSeedPtMax), NaN = the default of the filter. */
     private double kfSeedPtMax = Double.NaN;
+    /** half z window of the wire seed in sigma(vz) (YAML kfSeedZSigma), NaN = the fixed window of the filter. */
+    private double kfSeedZSigma = Double.NaN;
     /** target wall [um] of the Kalman filter (YAML kfWallUm), NaN = the default of the filter. */
     private double kfWallUm = Double.NaN;
 
@@ -308,13 +313,14 @@ public class ALERTEngine extends ReconstructionEngine {
     double getGfitWallUm() { return gfitWallUm; }
     boolean isKfAtofChi2Gate() { return kfAtofChi2Gate; }
     double getKfSeedPtMax() { return kfSeedPtMax; }
+    double getKfSeedZSigma() { return kfSeedZSigma; }
     double getKfWallUm() { return kfWallUm; }
 
     /**
      * Read the gfit*, kf* and useBeamOffsetTable YAML keys and register AHDC::gtrack when gfit is on.
      * @return false if a switch holds anything other than "true" or "false", gfitMinHits is not a non-negative
-     *         integer, gfitWallUm not a number in [0, 1000), kfSeedPtMax not a number above 80 or kfWallUm not a
-     *         number in (0, 1000)
+     *         integer, gfitWallUm not a number in [0, 1000), kfSeedPtMax not a number above 80, kfSeedZSigma
+     *         not a number in (0, 100) or kfWallUm not a number in (0, 1000)
      */
     boolean readGfitConfig() {
         return readGfitConfig(this::getEngineConfigString);
@@ -341,9 +347,10 @@ public class ALERTEngine extends ReconstructionEngine {
         }
         Boolean chi2Gate = readSwitch(config, "kfAtofChi2Gate", false);
         Double seedPtMax = readAbove(config, "kfSeedPtMax", 80, Double.POSITIVE_INFINITY);
+        Double seedZSigma = readAbove(config, "kfSeedZSigma", 0, 100);
         Double kfWall = readAbove(config, "kfWallUm", 0, 1000);
         if (on == null || recovery == null || beamOffset == null || minHits < 0 || !wallOk
-                || chi2Gate == null || seedPtMax == null || kfWall == null) return false;
+                || chi2Gate == null || seedPtMax == null || seedZSigma == null || kfWall == null) return false;
         gfitOn = on;
         gfitRecovery = recovery;
         beamOffsetOn = beamOffset;
@@ -351,6 +358,7 @@ public class ALERTEngine extends ReconstructionEngine {
         gfitWallUm = wallUm;
         kfAtofChi2Gate = chi2Gate;
         kfSeedPtMax = seedPtMax;
+        kfSeedZSigma = seedZSigma;
         kfWallUm = kfWall;
         if (gfitOn) this.registerOutputBank("AHDC::gtrack");
         return true;
@@ -429,6 +437,10 @@ public class ALERTEngine extends ReconstructionEngine {
         if (!readGfitConfig()) {
             setFatal(); // the framework ignores the return value of init()
             return false;
+        }
+
+        if (!AlertTier1.on() && (kfAtofChi2Gate || !Double.isNaN(kfSeedPtMax) || !Double.isNaN(kfSeedZSigma))) {
+            LOGGER.warning("ALERT kfAtofChi2Gate, kfSeedPtMax and kfSeedZSigma have no effect without hcTier1");
         }
 
         rbc = new RecoBankWriter();
@@ -968,6 +980,7 @@ public class ALERTEngine extends ReconstructionEngine {
         KF.set_ATOF_detector(ATOF); // Reference the ATOF geometry in the Kalman Filter
         KF.set_atof_alignement(atof_alignement);
         KF.set_vz_constraint(vz_constraint);
+        if (!Double.isNaN(kfSeedZSigma)) KF.set_seed_z_window(kfSeedZSigma, Math.sqrt(vz_error2[2]));
         KF.set_beam(beamX, beamY);
         if (!Double.isNaN(kfSeedPtMax)) KF.set_seed_pt_max(kfSeedPtMax);
         if (!Double.isNaN(kfWallUm)) KF.set_wall(kfWallUm);
