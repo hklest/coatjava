@@ -5,7 +5,7 @@ package org.jlab.rec.ahdc.GlobalFit;
  * the start-grid constants and finite-difference steps, and the recovery windows.
  * {@link #stockDefault()} is the stock fit configuration; {@link #forRegime} gives the high-rate and low-rate
  * settings with the tapered wedge time pdf, the outlier pruning and the quality gate; the {@code with*} methods return
- * modified copies. The fit is the proton hypothesis only.
+ * modified copies. The fit is the proton hypothesis unless {@link #withSpecies} sets another one.
  */
 public final class GFitConfig {
 
@@ -33,6 +33,10 @@ public final class GFitConfig {
 	private double tolCost = 1e-4, tolStep = 1e-3;
 	private double bzHelix = 5.0 * SOL;
 	private double b0Pscale = 1.0;
+	/** particle hypothesis; bz and bzHelix hold the field times its charge number. */
+	private Species species = Species.P;
+	/** true once {@link #withSpecies} was called (key gfitSpecies on), also for the proton. */
+	private boolean speciesOn = false;
 	/** override of wallUm(); null = default. */
 	private Double wallUmOverride = null;
 	private boolean zOn = true, atofOn = true;
@@ -67,6 +71,7 @@ public final class GFitConfig {
 		c.bz = bz; c.beamX = beamX; c.beamY = beamY; c.sigZ = sigZ; c.sigD0 = sigD0;
 		c.boxEdge = boxEdge; c.boxEps = boxEps; c.dboxClip = dboxClip; c.delta = delta; c.wMin = wMin;
 		c.fMs = fMs.clone(); c.tolCost = tolCost; c.tolStep = tolStep; c.bzHelix = bzHelix; c.b0Pscale = b0Pscale;
+		c.species = species; c.speciesOn = speciesOn;
 		c.wallUmOverride = wallUmOverride;
 		c.zOn = zOn; c.atofOn = atofOn; c.maxit = maxit;
 		c.recTLo = recTLo; c.recTHi = recTHi; c.recTotMin = recTotMin; c.recAdcMin = recAdcMin; c.recWfMax = recWfMax;
@@ -180,9 +185,31 @@ public final class GFitConfig {
 	public double bzHelix() { return bzHelix; }
 	public double b0Pscale() { return b0Pscale; }
 
-	/** Kapton wall of the propagation stack [um]: {@link MaterialStack#WALL_UM} unless overridden by {@link #withWallUm}. */
-	public double wallUm() { return wallUmOverride != null ? wallUmOverride : MaterialStack.WALL_UM; }
+	public Species species() { return species; }
 
+	/** true when a hypothesis was set: species wall, vertex prior, range bound and start ladder. */
+	public boolean speciesOn() { return speciesOn; }
+
+	/**
+	 * the same configuration for hypothesis s: the helix-model field bz and the grid field bzHelix are scaled by the charge
+	 * number; the propagator of the fit must carry the same hypothesis.
+	 */
+	public GFitConfig withSpecies(Species s) {
+		GFitConfig c = copy();
+		c.species = s;
+		c.speciesOn = true;
+		c.bz = bz / species.z * s.z;
+		c.bzHelix = bzHelix / species.z * s.z;
+		return c;
+	}
+
+	/**
+	 * Kapton wall of the propagation stack [um]: the value of {@link #withWallUm} when given, else
+	 * {@link MaterialStack#WALL_UM_SPECIES} with a hypothesis set and {@link MaterialStack#WALL_UM} without.
+	 */
+	public double wallUm() {
+		return wallUmOverride != null ? wallUmOverride : speciesOn ? MaterialStack.WALL_UM_SPECIES : MaterialStack.WALL_UM;
+	}
 
 	/** copy with the Kapton wall [um] of the propagation stack. */
 	public GFitConfig withWallUm(double um) { GFitConfig c = copy(); c.wallUmOverride = um; return c; }

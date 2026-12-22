@@ -37,10 +37,12 @@ import org.jlab.rec.ahdc.GlobalFit.HitRecovery;
 import org.jlab.rec.ahdc.GlobalFit.MaterialStack;
 import org.jlab.rec.ahdc.GlobalFit.Propagator;
 import org.jlab.rec.ahdc.GlobalFit.RecoveryPool;
+import org.jlab.rec.ahdc.GlobalFit.Species;
 import org.jlab.rec.ahdc.GlobalFit.StoppingTables;
 import org.jlab.rec.ahdc.GlobalFit.SwitchConstants;
 import org.jlab.rec.ahdc.GlobalFit.SwitchedFit;
 import org.jlab.rec.ahdc.GlobalFit.TrackCost;
+import org.jlab.rec.ahdc.GlobalFit.VertexPrior;
 import org.jlab.rec.ahdc.Hit.Hit;
 import org.jlab.rec.ahdc.Hit.HitReader;
 import org.jlab.rec.alert.Track.Track;
@@ -71,6 +73,11 @@ import org.jlab.utils.groups.IndexedTable;
  * times of {@link AtofTimeCorrection} (ATOF::hits time and energy, time_offsets, gfit_time_channel, gfit_time_walk); with the
  * dE/dx term the per-hit AHDC::adc ADC and ped and the gfit_dedx* constants. Their gfit_* tables are in {@link #NEW_TABLES}; a
  * term with a missing table is off for the run, with one WARNING, and the fit is otherwise unchanged.
+ * <p>
+ * With a forced hypothesis (YAML gfitSpecies) every fit uses it; for charge 2 the ATOF table is
+ * {@link AtofPositionTable#helium}. The optional gfit_vertex_prior table (also in {@link #NEW_TABLES}, read only then) shifts and
+ * widens the z prior per electron polar-angle bin; without it the configured prior is kept, with one WARNING per run. The time
+ * and dE/dx terms keep their proton model.
  */
 final class GFitEngineAdapter {
 
@@ -116,11 +123,18 @@ final class GFitEngineAdapter {
     /** as above with the ATOF time term ({@code time}) and the dE/dx term ({@code dedx}). */
     GFitEngineAdapter(boolean recovery, boolean atofTimeHasStartSub, GFitConfig.Regime regime, int minHits, double wallUm,
             boolean time, boolean dedx) {
+        this(recovery, atofTimeHasStartSub, regime, minHits, wallUm, time, dedx, null);
+    }
+
+    /** as above with the forced hypothesis of every fit (YAML gfitSpecies), null for off (the proton fit). */
+    GFitEngineAdapter(boolean recovery, boolean atofTimeHasStartSub, GFitConfig.Regime regime, int minHits, double wallUm,
+            boolean time, boolean dedx, Species species) {
         this.regime = regime;
         this.minHits = minHits;
         GFitConfig c = config(atofTimeHasStartSub, regime).withSwitches(time, dedx);
         this.wallUm = wallUm;
-        this.cfg = Double.isNaN(wallUm) ? c : c.withWallUm(wallUm);
+        if (!Double.isNaN(wallUm)) c = c.withWallUm(wallUm);
+        this.cfg = species == null ? c : c.withSpecies(species);
         this.recovery = recovery;
     }
 
@@ -138,12 +152,12 @@ final class GFitEngineAdapter {
     }
 
     /** the tables of the fit that are not in the official CCDB: the ATOF position parameters, the bar z recalibration, the ALERT beam offset
-     * and the tables of the time and dE/dx terms. */
+     * the tables of the time and dE/dx terms and the vertex prior of gfitSpecies. */
     static final Set<String> NEW_TABLES = newTables();
 
     private static Set<String> newTables() {
         Set<String> s = new HashSet<>(CcdbConstants.switchTables(true, true));
-        s.addAll(List.of(CcdbConstants.ATOF_POSITION, CcdbConstants.ATOF_BAR_Z, CcdbConstants.BEAM_OFFSET));
+        s.addAll(List.of(CcdbConstants.ATOF_POSITION, CcdbConstants.ATOF_BAR_Z, CcdbConstants.BEAM_OFFSET, CcdbConstants.VERTEX_PRIOR));
         return Set.copyOf(s);
     }
 
@@ -254,6 +268,8 @@ final class GFitEngineAdapter {
         final double wedgesThresh;
         /** wedge time constants of the run (null with the time term off). */
         final SwitchConstants.TimeChannels tc;
+        /** vertex prior of the run (null with gfitSpecies off or without the table). */
+        final VertexPrior prior;
         final AtomicLong autoEvents = new AtomicLong(), autoWedges = new AtomicLong();
 
         RunContext(int run, AlertDCDetector det, List<String> missing, Fits fits, Fits fitsLow, IndexedTable t0, IndexedTable t2d,
@@ -263,6 +279,12 @@ final class GFitEngineAdapter {
 
         RunContext(int run, AlertDCDetector det, List<String> missing, Fits fits, Fits fitsLow, IndexedTable t0, IndexedTable t2d,
                 double wedgesThresh, SwitchConstants.TimeChannels tc) {
+            this(run, det, missing, fits, fitsLow, t0, t2d, wedgesThresh, tc, null);
+        }
+
+        RunContext(int run, AlertDCDetector det, List<String> missing, Fits fits, Fits fitsLow, IndexedTable t0, IndexedTable t2d,
+                double wedgesThresh, SwitchConstants.TimeChannels tc, VertexPrior prior) {
+            this.prior = prior;
             this.tc = tc;
             this.run = run; this.det = det; this.missing = missing; this.fits = fits; this.fitsLow = fitsLow;
             this.t0 = t0; this.t2d = t2d; this.wedgesThresh = wedgesThresh;
@@ -297,13 +319,15 @@ final class GFitEngineAdapter {
             Fits fits = null, fitsLow = null;
             IndexedTable t0 = null, t2d = null;
             SwitchConstants.TimeChannels tc = null;
+            VertexPrior prior = null;
             if (missing.isEmpty()) {
                 CcdbConstants consts = new CcdbConstants(src);
                 AtofPositionTable tab = consts.atofPosition(run);
+                if (cfg.species().z >= 2) tab = tab.helium();
                 double[] beam = consts.beamXY(run);
                 CellGeometry geo = geometry(det);
                 FieldGrid field = fieldFromSwim(new Swim());
-                Propagator prop = new Propagator(field, MaterialStack.standard(cfg.wallUm()), beam[0], beam[1]);
+                Propagator prop = new Propagator(field, MaterialStack.standard(cfg.wallUm()), cfg.species(), beam[0], beam[1]);
                 TimeTerm time = timeTerm(consts, run, tab);
                 AtofPositionTable[] tabTime = time == null ? null : time.tables;
                 tc = time == null ? null : time.channels;
@@ -313,7 +337,13 @@ final class GFitEngineAdapter {
                     GFitConfig lowCfg = GFitConfig.forRegime(GFitConfig.Regime.LOW)
                             .withAtofTimeHasStartSub(cfg.atofTimeHasStartSub());
                     if (!Double.isNaN(wallUm)) lowCfg = lowCfg.withWallUm(wallUm);
+                    if (cfg.speciesOn()) lowCfg = lowCfg.withSpecies(cfg.species());
                     fitsLow = new Fits(lowCfg.withSwitches(tabTime != null, dx != null), beam, prop, geo, tab, tabTime, dx, recovery);
+                }
+                if (cfg.speciesOn()) {
+                    prior = consts.vertexPrior(run);
+                    if (prior == null && reportedTerms.add("vertex prior " + run)) LOGGER.warning("ALERT global fit, run " + run
+                            + ": no " + CcdbConstants.VERTEX_PRIOR + " table, the z prior keeps its configured width and no shift");
                 }
                 if (recovery) {
                     t0 = src.table(run, T0_TABLE);
@@ -323,7 +353,7 @@ final class GFitEngineAdapter {
                 LOGGER.severe("ALERT global fit skipped for run " + run + " (no AHDC::gtrack): CCDB table(s) missing: "
                         + String.join(", ", missing));
             }
-            c = new RunContext(run, det, missing, fits, fitsLow, t0, t2d, WEDGES_THRESH, tc);
+            c = new RunContext(run, det, missing, fits, fitsLow, t0, t2d, WEDGES_THRESH, tc, prior);
             ctx = c;
             return c;
         }
@@ -436,6 +466,7 @@ final class GFitEngineAdapter {
             double start = mc ? 0.0 : startTime(event);
             GFitEvent ev = event(event, ze, start, activeFits.geo);
             ev.atofTimeHasStartSub = activeCfg.atofTimeHasStartSub() && !mc;
+            if (el != null && c.prior != null) c.prior.apply(ev, ze, electronThetaDeg(el));
             if (AlertTier1.on()) ev.aEnergy = atofEnergy(event);
             if (activeCfg.timeOn() || activeCfg.dedxOn()) ev.half = half(eventNumber(event));
             if (activeCfg.timeOn()) {
@@ -503,6 +534,11 @@ final class GFitEngineAdapter {
         for (int r = 0; r < b.rows(); r++)
             if (b.getInt("pid", r) == 11) return new double[] {b.getFloat("vz", r), b.getFloat("px", r), b.getFloat("py", r), b.getFloat("pz", r)};
         return null;
+    }
+
+    /** electron polar angle [deg] of an {@link #electron} row. */
+    static double electronThetaDeg(double[] el) {
+        return Math.toDegrees(Math.atan2(Math.hypot(el[1], el[2]), el[3]));
     }
 
     /** electron vertex in the AHDC frame [mm], as the Kalman filter's constraint: 10 vz - vzShiftMm, 10 vz in simulation. */

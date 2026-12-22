@@ -70,6 +70,23 @@ public final class AtofPositionTable {
 	}
 
 	/**
+	 * Table of the charge-2 hypotheses, a modified copy: the reach weight of the position term is the geometric 0/1 flag
+	 * (P_FORCEW, no range gradient) and the z likelihoods of the wedge and the bar are flat (length and widths 1000 mm, the
+	 * background densities rescaled by the same factors so the association odds stay); the azimuth likelihoods are kept.
+	 */
+	public AtofPositionTable helium() {
+		double[] p = par.clone();
+		p[P_FORCEW] = 1.0;
+		p[P_RHOW] *= p[P_WZLEN] / 1000.0;
+		p[P_WZLEN] = 1000.0;
+		double f2 = p[P_BZF2], s1 = p[P_BZS1], s2 = p[P_BZS2];
+		p[P_RHOB] *= (1.0 / 1000.0) / ((1 - f2) / s1 + f2 / s2);
+		p[P_BZS1] = 1000.0;
+		p[P_BZS2] = 1000.0;
+		return new AtofPositionTable(p, offset, scale);
+	}
+
+	/**
 	 * The time-term configuration of this table: a copy with P_TON 1, P_TASSOC 0 and the eight time keys
 	 * {@code off s1 s2 f2 mlate slate flate fbg} of {@code keys} in P_TOFF..P_TFB. Built once per run and half by the caller,
 	 * never per track; the fit then reads the wedge time from {@link GFitEvent#aTime} (see {@link AtofTerm#attach}).

@@ -1,7 +1,8 @@
 package org.jlab.rec.ahdc.GlobalFit;
 
 /**
- * Propagation of a proton through the region stack in the solenoid map, with the proton parameters (mass, charge number z = 1, stopping-power factor zr2 = 1;
+ * Propagation through the region stack in the solenoid map for one particle {@link Species} (proton by default: mass, charge
+ * number z, kinetic-energy scale onto the stopping tables of its family; stopping-power factor zr2 = 1 for every hypothesis;
  * the curvature constant qk = KAPPA z), plus the ATOF intercepts. RK4 steps with mean energy
  * loss, CSDA range for solids, a Newton correction onto the last cylinder of each region, Highland variances per scattering
  * plane and direction kinks at the planes.
@@ -20,7 +21,7 @@ public final class Propagator {
 
 	static final double KAPPA = 0.299792458e-3;  // GeV/c per T mm
 	static final double CMMNS = 299.792458;
-	/** proton values; read by the tests. */
+	/** proton values; read by DedxHits and the tests. zr2 is 1 for every hypothesis. */
 	static final double MASS = 0.938272088, ZP = 1.0, ZR2 = 1.0;
 	static final double T_FLOOR = 0.3;  // MeV
 	private static final int NC = GFitWorkspace.NC;
@@ -39,8 +40,9 @@ public final class Propagator {
 	private final MaterialStack stk;
 	private final StoppingTables tab;
 	private final double beamX, beamY;
-	/** proton hypothesis: mass, mass squared, charge number, curvature constant KAPPA z. */
-	private final double mass = MASS, m2 = MASS * MASS, zp = ZP, qk = KAPPA * ZP;
+	private final Species species;
+	/** hypothesis of this propagator: mass, mass squared, charge number, kinetic-energy scale, curvature constant KAPPA z. */
+	private final double mass, m2, zp, tsc, qk;
 
 	/** proton propagator on the NIST PSTAR tables of {@link StoppingTables#proton()}. */
 	public Propagator(FieldGrid f, MaterialStack s, double beamX, double beamY) {
@@ -49,12 +51,30 @@ public final class Propagator {
 
 	/** proton propagator; t must be the PSTAR tables ({@link StoppingTables#proton()}). */
 	public Propagator(FieldGrid f, MaterialStack s, StoppingTables t, double beamX, double beamY) {
+		this(f, s, t, Species.P, beamX, beamY);
+	}
+
+	/** propagator of hypothesis sp on the stopping tables of its family. */
+	public Propagator(FieldGrid f, MaterialStack s, Species sp, double beamX, double beamY) {
+		this(f, s, StoppingTables.forFamily(sp.family), sp, beamX, beamY);
+	}
+
+	private Propagator(FieldGrid f, MaterialStack s, StoppingTables t, Species sp, double beamX, double beamY) {
 		this.fld = f;
 		this.stk = s;
 		this.tab = t;
 		this.beamX = beamX;
 		this.beamY = beamY;
+		this.species = sp;
+		this.mass = sp.mass;
+		this.m2 = sp.mass * sp.mass;
+		this.zp = sp.z;
+		this.tsc = sp.tsc;
+		this.qk = KAPPA * sp.z;
 	}
+
+	/** the particle hypothesis of this propagator. */
+	public Species species() { return species; }
 
 	/**
 	 * Propagation of state u = (d0, phi0, ln p, z0, theta, k0..k9) with kinks u[5..14] (kink j on plane j/2, component j%2;
@@ -223,7 +243,7 @@ public final class Propagator {
 						break;
 					}
 					double tmv = (Math.sqrt(p * p + m2) - mass) * 1e3;
-					double lr = rho > 0.0 ? 10.0 * tab.rangeG(mat, tmv) / rho : 1e30;
+					double lr = rho > 0.0 ? 10.0 * tab.rangeG(mat, tmv * tsc) / (tsc * rho) : 1e30;
 					if (lr <= h) {  // stops inside this step: place the stop point at the range, no RK4 step across the Bragg peak
 						double xn = x + ux * lr, yn = y + uy * lr, zn = z + uz * lr;
 						double bet0 = p / Math.sqrt(p * p + m2);
@@ -252,9 +272,9 @@ public final class Propagator {
 					double xn = ns[0], yn = ns[1], zn = ns[2], uxn = ns[3], uyn = ns[4], uzn = ns[5], pn = ns[6], tn = ns[7];
 					double hEff;
 					if (rho > 0.1) {  // solids: energy from the CSDA table over the step
-						double lremS = 10.0 * tab.rangeG(mat, (Math.sqrt(p * p + m2) - mass) * 1e3) / rho;
-						double tref = tab.tFromRange(mat, Math.max(lremS - h, 1e-9) * rho / 10.0);
-						double enN = mass + tref * 1e-3;
+						double lremS = 10.0 * tab.rangeG(mat, (Math.sqrt(p * p + m2) - mass) * 1e3 * tsc) / (tsc * rho);
+						double tref = tab.tFromRange(mat, Math.max(lremS - h, 1e-9) * tsc * rho / 10.0);
+						double enN = mass + tref / tsc * 1e-3;
 						pn = Math.sqrt(Math.max(enN * enN - m2, 1e-30));
 					}
 					if (i == n - 1) {  // one Newton correction onto the exact cylinder
@@ -277,7 +297,7 @@ public final class Propagator {
 						uyn += ay * ds;
 						uzn += az * ds;
 						double en = Math.sqrt(pn * pn + m2);
-						pn -= rho * tab.stop(mat, Math.max((en - mass) * 1e3, 1.0001e-3)) * ZR2 * 1e-4 * en / pn * ds;
+						pn -= rho * tab.stop(mat, Math.max((en - mass) * 1e3 * tsc, 1.0001e-3)) * ZR2 * 1e-4 * en / pn * ds;
 						tn += en / (pn * CMMNS) * ds;
 						hEff = h + ds;
 					} else {
@@ -289,8 +309,8 @@ public final class Propagator {
 					double en2 = Math.sqrt(ts * ts + m2);
 					double bet = ts / en2;
 					if (pn <= pfl || !(pn > 0.0)) {  // stopped within this step: remaining CSDA range
-						double tmev = (Math.sqrt(p * p + m2) - mass) * 1e3;
-						double lrem = 10.0 * tab.rangeG(mat, tmev) / Math.max(rho, 1e-12);
+						double tmev = (Math.sqrt(p * p + m2) - mass) * 1e3 * tsc;
+						double lrem = 10.0 * tab.rangeG(mat, tmev) / (tsc * Math.max(rho, 1e-12));
 						lrem = Math.min(lrem, hEff);
 						xn = x + ux * lrem; yn = y + uy * lrem; zn = z + uz * lrem;
 						uxn = ux; uyn = uy; uzn = uz; pn = pfl;
@@ -373,7 +393,7 @@ public final class Propagator {
 		double ux = st[3], uy = st[4], uz = st[5], p = st[6];
 		double c = qk / p;
 		double e = Math.sqrt(p * p + m2);
-		double s = tab.stop(mat, Math.max((e - mass) * 1e3, 1.0001e-3)) * ZR2;
+		double s = tab.stop(mat, Math.max((e - mass) * 1e3 * tsc, 1.0001e-3)) * ZR2;
 		k[0] = ux; k[1] = uy; k[2] = uz;
 		k[3] = c * (uy * bz - uz * by);
 		k[4] = c * (uz * bx - ux * bz);

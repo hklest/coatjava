@@ -26,6 +26,11 @@ public final class LevMar {
 		return 0.05 < u[4] && u[4] < Math.PI - 0.05 && 0.03 < p && p < 3.0 && Math.abs(u[0]) < 20.0;
 	}
 
+	/** {@link #inb(double[])} with the lower bound ln p &gt;= lo. */
+	public static boolean inb(double[] u, double lo) {
+		return inb(u) && u[2] >= lo - 1e-12;
+	}
+
 	private static boolean allFinite(double[] a, int n) {
 		for (int i = 0; i < n; i++) if (Double.isNaN(a[i]) || Double.isInfinite(a[i])) return false;
 		return true;
@@ -46,6 +51,10 @@ public final class LevMar {
 	 * of iterations. th0f is the frozen Highland theta0 of the kink prior. A singular damped matrix (zero pivot) throws an exception.
 	 */
 	public double run(double[] u, int imodel, int npar, double ze, double[] th0f, int maxit, GFitWorkspace ws) {
+		// the propagation stage honours ln p >= ws.lnpLo: start clamp, projected step, active set
+		final double lo = imodel == 1 ? ws.lnpLo : -1e9;
+		final boolean bounded = lo > -1e8;
+		if (bounded && u[2] < lo) u[2] = lo;
 		double F = cost.cost(u, imodel, npar, true, ze, th0f, ws);
 		double lam = 1e-3;
 		boolean conv = false;
@@ -62,6 +71,11 @@ public final class LevMar {
 				a[j * NPAR + j] += lam * (1e-10 > d ? 1e-10 : d);
 			}
 			for (int j = 0; j < npar; j++) dx[j] = -gs[j];
+			if (bounded && u[2] <= lo + 1e-12 && gs[2] > 0.0) {      // bound active and the gradient pushes below it: hold ln p
+				for (int j = 0; j < npar; j++) { a[2 * NPAR + j] = 0.0; a[j * NPAR + 2] = 0.0; }
+				a[2 * NPAR + 2] = 1.0;
+				dx[2] = 0.0;
+			}
 			if (!SmallLinAlg.solve(a, NPAR, npar, dx, ws.piv)) throw new ArithmeticException("singular matrix in LM step");
 			if (!allFinite(dx, npar)) {
 				lam *= 10.0;
@@ -70,7 +84,8 @@ public final class LevMar {
 			}
 			System.arraycopy(u, 0, un, 0, NPAR);
 			for (int j = 0; j < npar; j++) un[j] = u[j] + dx[j];
-			if (!inb(un)) {
+			if (bounded && un[2] < lo) un[2] = lo;
+			if (!(bounded ? inb(un, lo) : inb(un))) {
 				lam *= 10.0;
 				if (lam > 1e10) break;
 				continue;

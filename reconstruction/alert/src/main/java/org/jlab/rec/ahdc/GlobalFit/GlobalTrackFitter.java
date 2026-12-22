@@ -10,7 +10,9 @@ import java.util.logging.Logger;
  * the outer theta0 passes, the near-wire flips, the covariance 2 H^-1 of the exact Hessian by
  * eigen decomposition and the status, flag and counter rules. The search order is (the
  * grid starts plus the seed start, helix prefit, outer passes, flips); with the high-rate settings it is followed by the
- * IRLS outlier pruning, the ATOF reattach and the clean-hit quality gate. Immutable and thread safe; every
+ * IRLS outlier pruning, the ATOF reattach and the clean-hit quality gate. With a hypothesis set ({@link GFitConfig#withSpecies})
+ * the momentum is bounded below by the range to the outermost hit and each start is also fitted from {@link StartBound#LADDER}
+ * times that bound. Immutable and thread safe; every
  * scratch array of the fit proper is in the {@link GFitWorkspace} (the outlier pruning and the bar filter allocate small
  * per-track arrays). Any exception inside a track gives status 4 and is logged at FINE.
  */
@@ -33,6 +35,9 @@ public final class GlobalTrackFitter {
 	private final boolean zOn, atofOn;
 	private final int maxit;
 	private final double b0Pscale;
+	private final boolean startLadder;
+	/** charge number of the hypothesis: the seed momentum is a proton rigidity, the seed is that times Z. */
+	private final double seedZ;
 
 	/** The ATOF term (static class AtofTerm) needs the propagator and the grid the wire table, which TrackCost keeps private. */
 	public GlobalTrackFitter(TrackCost cost, Propagator prop, CellGeometry geo, GFitConfig cfg) {
@@ -40,10 +45,14 @@ public final class GlobalTrackFitter {
 		this.prop = prop;
 		this.geo = geo;
 		this.cfg = cfg;
+		if (cfg.species() != prop.species())
+			throw new IllegalArgumentException("species of configuration " + cfg.species() + " and propagator " + prop.species() + " differ");
 		this.lm = new LevMar(cost, cfg);
 		bzHelix = cfg.bzHelix(); beamX = cfg.beamX(); beamY = cfg.beamY(); sigZ = cfg.sigZ(); tolCost = cfg.tolCost();
 		zOn = cfg.zOn(); atofOn = cfg.atofOn();
 		maxit = cfg.maxit(); b0Pscale = cfg.b0Pscale();
+		startLadder = cfg.speciesOn();
+		seedZ = cfg.species().z;
 	}
 
 	public GFitConfig cfg() { return cfg; }
@@ -254,6 +263,7 @@ public final class GlobalTrackFitter {
 		final int nh = ws.nh;
 		final int npar = NPAR;
 		final double ze = ev.ze;
+		ws.sigZ = ev.sigZ;
 		final double[] th0f = ws.th0f;
 		Arrays.fill(th0f, 0.0);
 		if (nh < 3) {
@@ -272,7 +282,7 @@ public final class GlobalTrackFitter {
 				nst++;
 			}
 		}
-		double seedP = t.seedP;
+		double seedP = t.seedP * seedZ;
 		if ((smode & 2) != 0 && seedP > 0.03 && !Double.isInfinite(seedP) && !Double.isNaN(seedP)) {
 			int o = nst * NPAR;
 			starts[o] = 0.0;
@@ -285,6 +295,8 @@ public final class GlobalTrackFitter {
 			nst++;
 		}
 		out.nstart = nst;
+		ws.lnpLo = -1e9;
+		ws.rOutHit = startLadder ? StartBound.outermostRadius(ws, geo) : 0.0;
 		// ---- fit each start (helix prefit first), keep minima
 		final double[] minU = ws.minU, minF = ws.minF, u = ws.u;
 		Arrays.fill(minU, 0.0);
@@ -307,10 +319,32 @@ public final class GlobalTrackFitter {
 				if (mx < 1.0 && minF[m] < 1e299) dup = true;
 			}
 			if (dup) continue;
+			// sRaw: ln p of the start before any fit (grid node, seed or ladder start); sLn: ln p handed to the propagation stage
+			double pmLn = 0.0, sRaw = starts[j * NPAR + 2], sLn = sRaw;
+			if (startLadder) {      // range bound: clamp the start to p_min of the outermost hit (the bound itself is set in outer)
+				System.arraycopy(u, 0, ws.ustart, 0, NPAR);
+				pmLn = StartBound.lnPMin(prop, u, ws.rOutHit, ws);
+				ws.lnpLo = pmLn;
+				u[2] = Math.max(u[2], pmLn);
+				sLn = u[2];
+			}
 			double F = outer(u, nh, ze, ws);
+			if (startLadder) {      // best of four: also the starts at 1.15, 1.5 and 2 times p_min
+				for (int q = 0; q < StartBound.LADDER.length; q++) {
+					ntot += ws.lmIt;
+					System.arraycopy(u, 0, minU, nmin * NPAR, NPAR);
+					minF[nmin] = F; ws.minC[nmin] = ws.lmConv; ws.minK[nmin] = ws.startKind[j]; ws.minS[nmin] = sLn; ws.minS0[nmin] = sRaw;
+					nmin++;
+					System.arraycopy(ws.ustart, 0, u, 0, NPAR);
+					u[2] = pmLn + Math.log(StartBound.LADDER[q]);
+					sLn = sRaw = u[2];
+					for (int k = 0; k < nh; k++) ws.sarc[k] = -1.0;
+					F = outer(u, nh, ze, ws);
+				}
+			}
 			ntot += ws.lmIt;
 			System.arraycopy(u, 0, minU, nmin * NPAR, NPAR);
-			minF[nmin] = F; ws.minC[nmin] = ws.lmConv; ws.minK[nmin] = ws.startKind[j];
+			minF[nmin] = F; ws.minC[nmin] = ws.lmConv; ws.minK[nmin] = ws.startKind[j]; ws.minS[nmin] = sLn; ws.minS0[nmin] = sRaw;
 			nmin++;
 		}
 		if (nmin == 0) {
@@ -326,6 +360,7 @@ public final class GlobalTrackFitter {
 		double F = minF[ib];
 		boolean conv = ws.minC[ib];
 		out.startWon = ws.minK[ib];
+		final double lnpStartWon = ws.minS[ib], lnpRawWon = ws.minS0[ib];
 		int flags = 0;
 		// ---- near-wire flips: theta0 frozen at the chosen state
 		cost.predict(u, 1, npar, false, false, th0f, ws);
@@ -358,7 +393,7 @@ public final class GlobalTrackFitter {
 				if (!(den > 0)) continue;
 				System.arraycopy(u, 0, u2, 0, NPAR);
 				for (int j = 0; j < npar; j++) u2[j] += w[j] * (-2.0 * d0[kk]) / den;
-				if (!LevMar.inb(u2)) continue;
+				if (!(startLadder ? LevMar.inb(u2, ws.lnpLo) : LevMar.inb(u2))) continue;
 				double F2 = outer(u2, nh, ze, ws);
 				boolean c2 = ws.lmConv;
 				ntot += ws.lmIt;
@@ -429,6 +464,8 @@ public final class GlobalTrackFitter {
 		if (p < 0.12 || p > 1.0 || thd < 30 || thd > 150) flags |= 2;
 		if (atofOn && ws.atof.fnone == 1) flags |= 32;      // ATOF_NONE
 		if (cfg.timeOn() && atofOn && ws.atof.par[AtofTerm.P_TON] > 0.5 && AtofTerm.anyWedgeTime(ws.atof)) flags |= 256;      // time term used
+		if (startLadder && out.startWon != 3 && (Math.abs(u[2] - lnpStartWon) < 1e-9 || Math.abs(u[2] - lnpRawWon) < 1e-9))
+			flags |= GFitResult.FLAG_NO_MOVE;
 		int st = conv ? 0 : 1;
 		boolean usedBad = false;
 		for (int k = 0; k < nh; k++) if (ws.lkind[k] != 2 && (ws.PF[k] & 1) == 1) usedBad = true;
@@ -479,6 +516,7 @@ public final class GlobalTrackFitter {
 		int ntot = 0;
 		double[] th0f = ws.th0f;
 		for (int ps = 0; ps < N_PASS; ps++) {
+			if (startLadder) ws.lnpLo = StartBound.lnPMin(prop, u, ws.rOutHit, ws);      // p_min of the current state bounds this pass
 			cost.predict(u, 1, NPAR, false, false, ws.th0, ws);
 			double ch = 0.0;
 			for (int j = 0; j < NPL; j++) {
@@ -523,7 +561,7 @@ public final class GlobalTrackFitter {
 						F += b3[0];
 					}
 					if (zOn) {
-						double r = (y[3] - ze) / sigZ;
+						double r = (y[3] - ze) / (Double.isNaN(ws.sigZ) ? sigZ : ws.sigZ);
 						F += r * r;
 					}
 					gf[q] = F;

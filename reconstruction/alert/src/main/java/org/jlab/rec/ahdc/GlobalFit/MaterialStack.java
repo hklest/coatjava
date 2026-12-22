@@ -21,6 +21,8 @@ public final class MaterialStack {
 
 	/** Kapton target straw wall [um]. */
 	public static final double WALL_UM = 60.0;
+	/** target wall [um] under a gfitSpecies hypothesis. */
+	public static final double WALL_UM_SPECIES = 55.0;
 
 	private static final Map<Double, MaterialStack> CACHE = new HashMap<>();
 

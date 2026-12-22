@@ -39,6 +39,7 @@ import org.jlab.rec.ahdc.HelixFit.HelixFitJava;
 import org.jlab.rec.ahdc.GlobalFit.CcdbConstants;
 import org.jlab.rec.ahdc.GlobalFit.GFitConfig;
 import org.jlab.rec.ahdc.GlobalFit.GFitConstants;
+import org.jlab.rec.ahdc.GlobalFit.Species;
 import org.jlab.rec.ahdc.KalmanFilter.KalmanFilter;
 import org.jlab.rec.ahdc.KalmanFilter.RadialKFHit;
 import org.jlab.rec.ahdc.TrackFindingMode;
@@ -94,11 +95,13 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  *       gfitDedx: "false"      # dE/dx profile combined with the fit (only with gfit)
  *       # gfitMinHits: 5       # optional: fit only tracks with at least this many fit hits (only with gfit); absent = all tracks
  *       # gfitWallUm: 55       # optional: target wall [um] of the fit, a number in [0, 1000); absent = the default wall
+ *       # gfitSpecies: "off"   # optional: particle hypothesis of the fit, off or a forced p | d | t | He3 | He4 (only with gfit)
  *       useBeamOffsetTable: "false"   # add the ALERT beam offset of CCDB to the beam position (only with hcTier1 or gfit)
  * }</pre>
  *
  * The switches {@code gfit}, {@code gfitRecovery}, {@code gfitTime}, {@code gfitDedx} and {@code useBeamOffsetTable} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
- * {@code gfitWallUm} a number in [0, 1000); any other value makes {@link #init()} fail. With {@code gfit} off the engine
+ * {@code gfitWallUm} a number in [0, 1000) and {@code gfitSpecies} only "off", "p", "d", "t", "He3" or "He4" (case-insensitive);
+ * any other value makes {@link #init()} fail. With {@code gfit} off the engine
  * output is unchanged and nothing of the fit is loaded. With it on, the fit runs after the second Kalman-filter pass and needs
  * the CCDB table /geometry/beam/position (plus /calibration/alert/ahdc/time_offsets and
  * time_to_distance_wire with recovery), which are required through {@code requireConstants}. The optional tables
@@ -116,6 +119,14 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  * combined with the fit after it (tables /calibration/alert/ahdc/gfit_dedx, gfit_dedx_offset, gfit_dedx_toy, gfit_dedx_pdf,
  * gfit_dedx_classvar); state, covariance and p of the fit are not changed. The gfit_* tables are not in the official CCDB: when one
  * is missing for a run, that term is off for the run with one WARNING. Both keys need {@code gfit}; without it they log a WARNING and do nothing.
+ *
+ * With {@code gfitSpecies} other than "off" the fit treats every track as that particle (mass, charge, stopping tables,
+ * scattering priors) and writes it to AHDC::gtrack with the same schema. The choice is the user's and does not depend on the
+ * target. The momentum is then bounded below by the range to the outermost hit and each start is fitted from four momenta; for
+ * He3 and He4 the ATOF z likelihoods are flat; the z prior takes its shift and width per electron polar-angle bin from the
+ * optional table /calibration/alert/ahdc/gfit_vertex_prior (without it the configured prior, one WARNING per run). The target
+ * wall of the material stack is {@code gfitWallUm} when given, and otherwise 55 um instead of the 60 um of the fit with the key
+ * off (also for "p"). The terms of {@code gfitTime} and {@code gfitDedx} still use the proton model.
  *
  * The master key {@code hcTier1: "true"} (global section of the YAML, see {@link AlertTier1}; off by default) turns on the
  * high-occupancy reconstruction changes of this engine: the beam position of the run in the Kalman filter (CCDB table
@@ -199,6 +210,8 @@ public class ALERTEngine extends ReconstructionEngine {
     private int gfitMinHits = 0;
     /** target wall override [um] (YAML gfitWallUm), NaN = the default wall of the fit. */
     private double gfitWallUm = Double.NaN;
+    /** forced particle hypothesis of the fit (YAML gfitSpecies), null when off. */
+    private Species gfitSpecies = null;
 
     /** add the ALERT beam offset table to the beam position (YAML useBeamOffsetTable). */
     private boolean beamOffsetOn = false;
@@ -231,7 +244,7 @@ public class ALERTEngine extends ReconstructionEngine {
                 else LOGGER.info("ALERT global fit table " + name + ", run " + run + ": " + (t != null
                         ? "found with " + t.getRowCount() + " rows"
                         : name.equals(CcdbConstants.ATOF_POSITION) ? "not available, no ATOF term in the fit"
-                        : CcdbConstants.switchTables(true, true).contains(name) ? "not available"
+                        : name.equals(CcdbConstants.VERTEX_PRIOR) || CcdbConstants.switchTables(true, true).contains(name) ? "not available"
                         : "not available, neutral bar z recalibration (offset 0, scale 1)"));
                 gfitNewTables.put(name, t);
             }
@@ -253,11 +266,12 @@ public class ALERTEngine extends ReconstructionEngine {
     boolean isGfitDedx() { return gfitDedx; }
     int getGfitMinHits() { return gfitMinHits; }
     double getGfitWallUm() { return gfitWallUm; }
+    Species getGfitSpecies() { return gfitSpecies; }
 
     /**
      * Read the gfit* and useBeamOffsetTable YAML keys and register AHDC::gtrack when gfit is on.
      * @return false if a switch holds anything other than "true" or "false", gfitMinHits is not a non-negative
-     *         integer or gfitWallUm not a number in [0, 1000)
+     *         integer, gfitWallUm not a number in [0, 1000) or gfitSpecies not off, p, d, t, He3 or He4
      */
     boolean readGfitConfig() {
         return readGfitConfig(this::getEngineConfigString);
@@ -284,7 +298,12 @@ public class ALERTEngine extends ReconstructionEngine {
                 wallOk = false;
             }
         }
-        if (on == null || recovery == null || beamOffset == null || minHits < 0 || !wallOk || time == null || dedx == null) return false;
+        String spStr = config.apply("gfitSpecies");
+        Species species = Species.fromLabel(spStr);
+        boolean speciesOk = spStr == null || "off".equalsIgnoreCase(spStr.trim()) || species != null;
+        if (!speciesOk) LOGGER.severe("Invalid option parsed for ALERT gfitSpecies: " + spStr);
+        if (on == null || recovery == null || beamOffset == null || minHits < 0 || !wallOk || time == null || dedx == null || !speciesOk)
+            return false;
         gfitOn = on;
         gfitRecovery = recovery;
         gfitTime = time;
@@ -292,6 +311,7 @@ public class ALERTEngine extends ReconstructionEngine {
         beamOffsetOn = beamOffset;
         gfitMinHits = minHits;
         gfitWallUm = wallUm;
+        gfitSpecies = species;
         if (gfitOn) this.registerOutputBank("AHDC::gtrack");
         return true;
     }
@@ -366,11 +386,14 @@ public class ALERTEngine extends ReconstructionEngine {
             boolean tier1 = AlertTier1.on();
             if (!tier1) LOGGER.warning("ALERT gfit is on without hcTier1: the event start time is subtracted twice from the ATOF times of the fit");
             gfit = new GFitEngineAdapter(gfitRecovery, tier1, tier1 ? GFitConfig.Regime.AUTO : GFitConfig.Regime.HIGH, gfitMinHits, gfitWallUm,
-                    gfitTime, gfitDedx);
+                    gfitTime, gfitDedx, gfitSpecies);
             tableMap.putAll(gfit.officialTables());
         }
         if (!gfitOn && (gfitTime || gfitDedx)) {
             LOGGER.warning("ALERT gfitTime and gfitDedx have no effect without gfit");
+        }
+        if (!gfitOn && gfitSpecies != null) {
+            LOGGER.warning("ALERT gfitSpecies has no effect without gfit");
         }
         if (AlertTier1.on()) {
             tableMap.put(BEAM_TABLE, 3);

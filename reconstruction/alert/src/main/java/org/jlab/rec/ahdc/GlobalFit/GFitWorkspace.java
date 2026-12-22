@@ -63,6 +63,8 @@ public final class GFitWorkspace {
 	public final double[] g = new double[NPAR], hc = new double[NPAR * NPAR], he = new double[NPAR * NPAR];
 	/** terms of the last cost(): hit, z prior, d0 prior, kink prior. */
 	public double fHit, fZ, fD0, fK;
+	/** width of the z prior of the event being fitted (set by GlobalTrackFitter from GFitEvent.sigZ); NaN = the config value. */
+	public double sigZ = Double.NaN;
 	/** when true, predict() records the ATOF intercepts of the nominal and the 15 perturbed runs in ia[16 * NI] (set by the ATOF user). */
 	public boolean atofOn;
 	public final double[] ia = new double[16 * 20];
@@ -81,6 +83,10 @@ public final class GFitWorkspace {
 	static final int NGRID = 8 * 13 * 5, NBEST = 3;
 	/** capacity of the minima list: the starts plus the near-wire flips. */
 	static final int NMIN = 24;
+	/** ln p lower bound of the propagation-stage LM (-1e9 = none, see {@link StartBound}); radius of the outermost hit; scratch states. */
+	public double lnpLo = -1e9;
+	final double[] pminU = new double[NPAR], ustart = new double[NPAR];
+	double rOutHit;
 	/** LM outputs of the last LevMar.run: converged flag and iterations. */
 	public boolean lmConv;
 	public int lmIt;
@@ -97,6 +103,8 @@ public final class GFitWorkspace {
 		u2 = new double[NPAR], th0f = new double[NPL];
 	final int[] startKind = new int[6], minK = new int[NMIN];
 	final boolean[] minC = new boolean[NMIN];
+	/** ln p handed to the propagation stage for each minimum and ln p of its start before any fit. */
+	final double[] minS = new double[NMIN], minS0 = new double[NMIN];
 	/** flip scratch: candidate |D|, D and JD at the minimum, clipped matrix, JD row, solve vector. */
 	final double[] flipCand, flipD0, flipJd0, flipHs = new double[NPAR * NPAR], flipJd = new double[NPAR], flipW = new double[NPAR];
 	/** covariance scratch: matrix copy, eigenvectors, eigenvalues, inverse eigenvalues. */

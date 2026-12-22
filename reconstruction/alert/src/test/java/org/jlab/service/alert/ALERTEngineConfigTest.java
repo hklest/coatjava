@@ -147,7 +147,7 @@ public class ALERTEngineConfigTest {
     public void onlyOfficialTablesAreRequiredFromTheConstantsManager() {
         Set<String> expected = new java.util.HashSet<>(org.jlab.rec.ahdc.GlobalFit.CcdbConstants.switchTables(true, true));
         expected.addAll(Set.of("/calibration/alert/atof/gfit_position", "/calibration/alert/atof/gfit_bar_z",
-            "/geometry/alert/ahdc/beam_offset"));
+            "/geometry/alert/ahdc/beam_offset", "/calibration/alert/ahdc/gfit_vertex_prior"));
         assertEquals(expected, GFitEngineAdapter.NEW_TABLES);
         Map<String, Integer> with = new GFitEngineAdapter(true, true, GFitConfig.Regime.HIGH, 0, Double.NaN).officialTables();
         Map<String, Integer> without = new GFitEngineAdapter(false, true, GFitConfig.Regime.HIGH, 0, Double.NaN).officialTables();

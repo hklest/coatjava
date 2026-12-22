@@ -402,7 +402,7 @@ public final class AtofTerm {
 		final double[] rec = st.record;
 		for (int q = 0; q < NI; q++) rec[q] = 0.0;
 		double pl = 0.0;
-		double p = t.seedP;  // seed momentum (proton)
+		double p = t.seedP * prop.species().z;  // the seed momentum is a proton rigidity, times Z of the hypothesis
 		if (p > 0.03 && Double.isFinite(t.seedPhi) && Double.isFinite(t.seedTheta) && Double.isFinite(t.seedZ)) {
 			int nn = prop.runSeed(t.seedPhi, p, t.seedTheta, t.seedZ, ws);
 			Propagator.atofIntercepts(ws.out, nn, ws.regnode, ws.aux, prop.stack().rOut, rec, 0);

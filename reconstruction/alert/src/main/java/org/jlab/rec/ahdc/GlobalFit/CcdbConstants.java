@@ -24,6 +24,9 @@ public final class CcdbConstants implements GFitConstants {
 	public static final String BEAM = "/geometry/beam/position", BEAM_OFFSET = "/geometry/alert/ahdc/beam_offset",
 		ATOF_POSITION = "/calibration/alert/atof/gfit_position", ATOF_BAR_Z = "/calibration/alert/atof/gfit_bar_z";
 
+	/** optional table of the key gfitSpecies: vertex prior per electron polar-angle bin, rows (0, 0, bin). */
+	public static final String VERTEX_PRIOR = "/calibration/alert/ahdc/gfit_vertex_prior";
+
 	/** tables of the ATOF time term; time_offsets is the official one of the ATOF engine, depth {@link #TIME_OFFSETS_DEPTH}. */
 	public static final String TIME_KEYS = "/calibration/alert/atof/gfit_time_keys", TIME_CHANNEL = "/calibration/alert/atof/gfit_time_channel",
 		TIME_WALK = "/calibration/alert/atof/gfit_time_walk", TIME_OFFSETS = "/calibration/alert/atof/time_offsets";
@@ -117,6 +120,26 @@ public final class CcdbConstants implements GFitConstants {
 		if (key.equals("bz_off_wW")) return "bz_off";
 		if (key.startsWith("t_deployed_entry_")) return "t_" + key.substring("t_deployed_entry_".length());
 		return key;
+	}
+
+	/**
+	 * gfit_vertex_prior rows (0, 0, bin) for bin = 0, 1, 2, ... while the row exists (theta_lo, theta_hi, dz, sigz); null when the
+	 * table is absent or has no bin 0.
+	 */
+	public VertexPrior vertexPrior(int run) {
+		IndexedTable t = source.table(run, VERTEX_PRIOR);
+		if (t == null) return null;
+		int n = 0;
+		while (t.hasEntry(0, 0, n)) n++;
+		if (n == 0) return null;
+		double[] lo = new double[n], hi = new double[n], dz = new double[n], sg = new double[n];
+		for (int b = 0; b < n; b++) {
+			lo[b] = t.getDoubleValue("theta_lo", 0, 0, b);
+			hi[b] = t.getDoubleValue("theta_hi", 0, 0, b);
+			dz[b] = t.getDoubleValue("dz", 0, 0, b);
+			sg[b] = t.getDoubleValue("sigz", 0, 0, b);
+		}
+		return new VertexPrior(lo, hi, dz, sg);
 	}
 
 	private static final String[] TIME_COLUMNS = {"off", "s1", "s2", "f2", "mlate", "slate", "flate", "fbg"};

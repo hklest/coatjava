@@ -10,6 +10,8 @@ import java.util.Arrays;
 public final class GFitResult {
 	/** flag bit indicating track failed clean-hit quality cuts in high-rate mode (status preserved; non-destructive bit). */
 	public static final int FLAG_QUALITY_FAIL = 1024;
+	/** flag bit (gfitSpecies only): the fit ended exactly at the momentum it started from. */
+	public static final int FLAG_NO_MOVE = 2048;
 
 	public final double[] u = new double[GFitConfig.NPAR];
 	public final double[] cov = new double[GFitConfig.NPAR * GFitConfig.NPAR];

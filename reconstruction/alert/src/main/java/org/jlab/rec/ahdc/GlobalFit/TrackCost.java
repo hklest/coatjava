@@ -183,7 +183,7 @@ public final class TrackCost {
 		ws.fHit = F;
 		ws.fZ = 0.0; ws.fD0 = 0.0; ws.fK = 0.0;
 		if (zOn) {
-			final double sz = sigZ;
+			final double sz = Double.isNaN(ws.sigZ) ? sigZ : ws.sigZ;
 			double r = (u[3] - ze) / sz;
 			F += r * r;
 			ws.fZ = r * r;

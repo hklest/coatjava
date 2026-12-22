@@ -7,6 +7,8 @@ package org.jlab.rec.ahdc.GlobalFit;
 public final class GFitEvent {
 	/** electron vertex z [mm]. */
 	public double ze;
+	/** width of the z prior of this event [mm] (vertex prior bin); NaN = the config value. */
+	public double sigZ = Double.NaN;
 	/** half 0/1 of the event (event number parity): row of the half-indexed constants of the time and dE/dx terms. */
 	public int half;
 	/** start time [ns]. */

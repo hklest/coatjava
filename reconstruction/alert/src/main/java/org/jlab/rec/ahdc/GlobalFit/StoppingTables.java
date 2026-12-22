@@ -4,8 +4,8 @@ import org.apache.commons.math3.analysis.polynomials.PolynomialSplineFunction;
 import org.apache.commons.math3.analysis.interpolation.SplineInterpolator;
 
 /**
- * Stopping power and CSDA range of the nine propagation materials for protons on a uniform ln T grid, from the NIST PSTAR
- * tables. Each base table is a natural cubic spline of ln S against ln T (commons-math3 SplineInterpolator,
+ * Stopping power and CSDA range of the nine propagation materials on a uniform ln T grid, for one family: NIST PSTAR
+ * (protons; d and t through the kinetic-energy scale) or ASTAR (alphas; He3 through the scale). Each base table is a natural cubic spline of ln S against ln T (commons-math3 SplineInterpolator,
  * natural boundary condition) on the clipped grid; beyond the last table point
  * S falls as exp(-0.8 dlnT); mixtures add by mass fraction (Bragg); the range is the cumulative trapezoid of T/S dlnT plus
  * 2 T0/S0. Immutable and thread safe. Material ids: H2 0, He 1, CO2 2, KAPTON 3, AL 4, VT 5, HECO2 6, GAS 7, GASW 8.
@@ -35,7 +35,7 @@ public final class StoppingTables {
 		{W_HE_GAS * 5.015e-4 / (5.015e-4 + RHO_WIRE_EQ), (1 - W_HE_GAS) * 5.015e-4 / (5.015e-4 + RHO_WIRE_EQ),
 			RHO_WIRE_EQ / (5.015e-4 + RHO_WIRE_EQ)}};
 
-	private static StoppingTables cached;
+	private static final StoppingTables[] cached = new StoppingTables[Species.Family.values().length];
 
 	public final double lnT0, dl, invd;
 	/** stopping power MeV cm2/g, flat [mat * NG + g]. */
@@ -46,14 +46,20 @@ public final class StoppingTables {
 	public final double[] x0g, zoa;
 
 	/** the proton tables (cached, immutable). */
-	public static synchronized StoppingTables proton() {
-		if (cached == null) cached = new StoppingTables();
-		return cached;
+	public static StoppingTables proton() {
+		return forFamily(Species.Family.PSTAR);
 	}
 
-	private StoppingTables() {
-		final double[][] nistT = NistPstar.T;
-		final double[][] nistS = NistPstar.S;
+	/** the tables of a family (cached, immutable); PSTAR is the instance {@link #proton()} returns. */
+	public static synchronized StoppingTables forFamily(Species.Family fam) {
+		int k = fam.ordinal();
+		if (cached[k] == null) cached[k] = new StoppingTables(fam);
+		return cached[k];
+	}
+
+	private StoppingTables(Species.Family fam) {
+		final double[][] nistT = fam == Species.Family.PSTAR ? NistPstar.T : NistAstar.T;
+		final double[][] nistS = fam == Species.Family.PSTAR ? NistPstar.S : NistAstar.S;
 		lnT0 = Math.log(1e-3);
 		double lnT1 = Math.log(1e4);
 		dl = (lnT1 - lnT0) / (NG - 1);
