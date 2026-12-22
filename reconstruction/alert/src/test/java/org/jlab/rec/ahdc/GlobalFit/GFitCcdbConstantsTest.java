@@ -179,6 +179,10 @@ public class GFitCcdbConstantsTest {
 		assertEquals(1000.0, f.par()[AtofTerm.P_BZS1], 0.0);
 		assertEquals(1000.0, f.par()[AtofTerm.P_BZS2], 0.0);
 		assertEquals(1000.0, f.par()[AtofTerm.P_WZLEN], 0.0);
+		double[] p = t.par();
+		double f2 = p[AtofTerm.P_BZF2];
+		assertEquals(p[AtofTerm.P_RHOW] * p[AtofTerm.P_WZLEN] / 1000.0, f.par()[AtofTerm.P_RHOW], 1e-15);
+		assertEquals(p[AtofTerm.P_RHOB] / 1000.0 / ((1 - f2) / p[AtofTerm.P_BZS1] + f2 / p[AtofTerm.P_BZS2]), f.par()[AtofTerm.P_RHOB], 1e-15);
 		for (int k = 0; k < AtofPositionTable.NP; k++) {
 			if (k == AtofTerm.P_BZS1 || k == AtofTerm.P_BZS2 || k == AtofTerm.P_WZLEN || k == AtofTerm.P_RHOW || k == AtofTerm.P_RHOB) continue;
 			assertEquals("parameter " + k, t.par()[k], f.par()[k], 0.0);
