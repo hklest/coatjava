@@ -187,4 +187,29 @@ public class StageCDHitAndKFTest {
         }
         assertEquals(inn.dotProduct(sInv.operate(inn)), kfHuber.chi2, 1e-9);
     }
+
+    @Test
+    public void cartesianBeamHitMeasuresTheBeamLine() {
+        RadialKFHit beamHit = new RadialKFHit(1.0, 2.0, -15.0);
+        beamHit.setMeasurementNoise(MatrixUtils.createRealDiagonalMatrix(new double[]{0.09, 1e10, 64.0}));
+        KFHit hit = KalmanFilter.cartesianBeamHit(beamHit, -1.0, 0.3);
+        assertArrayEquals(new double[]{-1.0, 0.3, -15.0}, hit.getMeasurementVector().toArray(), 1e-12);
+        RealMatrix r = hit.getMeasurementNoiseMatrix();
+        assertEquals(0.09, r.getEntry(0, 0), 1e-12);
+        assertEquals(0.09, r.getEntry(1, 1), 1e-12);
+        assertEquals(64.0, r.getEntry(2, 2), 1e-12);
+        RealVector state = new ArrayRealVector(new double[]{0.5, -0.5, -10.0, 100.0, 0.0, 50.0});
+        assertArrayEquals(new double[]{-1.5, 0.8, -5.0}, hit.getInnovationVector(state).toArray(), 1e-12);
+    }
+
+    @Test
+    public void anchorPriorWidths() {
+        RealVector state = new ArrayRealVector(new double[]{0.0, 0.0, 0.0, 0.0, 120.0, 160.0}); // p = 200
+        RealMatrix first = KalmanFilter.anchorPrior(state, true);
+        RealMatrix later = KalmanFilter.anchorPrior(state, false);
+        for (int i = 3; i < 6; i++) assertEquals(50.0 * 50.0, first.getEntry(i, i), 1e-9);
+        assertEquals(160.0 * 160.0, later.getEntry(3, 3), 1e-9);
+        assertEquals(160.0 * 160.0, later.getEntry(4, 4), 1e-9);
+        assertEquals(50.0 * 50.0, later.getEntry(5, 5), 1e-9);
+    }
 }

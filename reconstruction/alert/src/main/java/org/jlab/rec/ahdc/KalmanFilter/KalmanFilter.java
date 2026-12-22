@@ -52,6 +52,19 @@ public class KalmanFilter {
 	private static final int    V2_RANGEOUT_RETRIES = 3;
 	private static final double V2_RANGEOUT_SCALE = 1.3;
 
+	// Beam-line anchor of the high-occupancy fit (off by default): the forward pass starts with an (x, y, z) measurement on the
+	// beam line and the backward pass keeps the forward covariance.
+	private static final int    ANCHOR_NOUTER = 1;
+	private static final double ANCHOR_PSIG_FIRST = 0.25; // momentum prior of the first pass, fraction of p
+	private static final double ANCHOR_PTSIG = 0.8; // prior on px and py in the later passes, fraction of p
+	private static final double ANCHOR_PZSIG = 0.25; // prior on pz in the later passes, fraction of p
+	private boolean beamAnchor = false;
+
+	/** Anchors the high-occupancy fit to the beam line at the start of the forward pass; no effect on the stock fit. */
+	public void set_beam_anchor(boolean on) {
+		beamAnchor = on;
+	}
+
 	// beamline point (mm) of the start state and the wire seed; 0,0 unless the engine sets the beam of the run
 	private double beamX = 0.0;
 	private double beamY = 0.0;
@@ -287,15 +300,17 @@ public class KalmanFilter {
 		RealVector state = start;
 		KFitter backward = null;
 		KFitter unsigned = null;
-		for (int k = 0; k < V2_NOUTER + V2_DAF.length; k++) {
-			if (k == V2_NOUTER) unsigned = backward;
-			if (k >= V2_NOUTER) assignDafWeights(state, hits, propagator, V2_DAF[k - V2_NOUTER]);
+		final int nOuter = beamAnchor ? ANCHOR_NOUTER : V2_NOUTER;
+		for (int k = 0; k < nOuter + V2_DAF.length; k++) {
+			if (k == nOuter) unsigned = backward;
+			if (k >= nOuter) assignDafWeights(state, hits, propagator, V2_DAF[k - nOuter]);
 			// forward pass: linearisation point at the outermost hit. A range-out means the
 			// seed momentum is too low to reach the outer hits, so raise it and retry.
 			KFitter forward;
 			for (int attempt = 0; ; attempt++) {
-				forward = new KFitter(state, forwardPrior(), propagator, materialHashMap);
+				forward = new KFitter(state, beamAnchor ? anchorPrior(state, k == 0) : forwardPrior(), propagator, materialHashMap);
 				try {
+					if (beamAnchor) forward.correct(cartesianBeamHit(beamHit, beamX, beamY));
 					for (Hit hit : hits) {
 						forward.predict(hit, true);
 						forward.correct(hit);
@@ -315,15 +330,20 @@ public class KalmanFilter {
 				}
 			}
 			RealVector outer = forward.getStateEstimationVector();
-			RealMatrix restart = forward.getErrorCovarianceMatrix().scalarMultiply(V2_INFLATE);
+			RealMatrix restart = forward.getErrorCovarianceMatrix();
+			if (!beamAnchor) restart = restart.scalarMultiply(V2_INFLATE);
 			backward = new KFitter(outer, restart, propagator, materialHashMap);
-			if (atofHit != null) backward.correct(atofHit); // outer is already on the ATOF hit radius
-			for (int i = hits.size() - 1; i >= 0; i--) {
+			// With the anchor the outermost measurement is not applied again, but the other hits and the beam hit are: they are
+			// counted twice, so the covariance is too small. chi2 is that of the forward pass.
+			if (!beamAnchor && atofHit != null) backward.correct(atofHit); // outer is already on the ATOF hit radius
+			int first = !beamAnchor || atofHit != null ? hits.size() - 1 : hits.size() - 2;
+			for (int i = first; i >= 0; i--) {
 				backward.predict(hits.get(i), false);
 				backward.correct(hits.get(i));
 			}
 			backward.predict(beamHit, false);
 			backward.correct(beamHit);
+			if (beamAnchor) backward.chi2 = forward.chi2;
 			state = backward.getStateEstimationVector();
 		}
 		// beamline hit measures r always and z only when an electron vertex is available
@@ -415,6 +435,35 @@ public class KalmanFilter {
 		double sp2 = Math.pow(V2_PSIG * p, 2);
 		double sxy2 = V2_XYSIG * V2_XYSIG;
 		return MatrixUtils.createRealDiagonalMatrix(new double[]{sxy2, sxy2, V2_ZSIG * V2_ZSIG, sp2, sp2, sp2});
+	}
+
+	/** Prior of the anchored forward pass: a tight momentum in the first pass, then loose px, py and tight pz. */
+	static RealMatrix anchorPrior(RealVector state, boolean firstPass) {
+		double p = Math.sqrt(state.getSubVector(3, 3).dotProduct(state.getSubVector(3, 3)));
+		double spt2 = Math.pow((firstPass ? ANCHOR_PSIG_FIRST : ANCHOR_PTSIG) * p, 2);
+		double spz2 = Math.pow((firstPass ? ANCHOR_PSIG_FIRST : ANCHOR_PZSIG) * p, 2);
+		double sxy2 = V2_XYSIG * V2_XYSIG;
+		return MatrixUtils.createRealDiagonalMatrix(new double[]{sxy2, sxy2, V2_ZSIG * V2_ZSIG, spt2, spt2, spz2});
+	}
+
+	/** (x, y, z) measurement on the beam line with the r and z variances of the radial beam hit. */
+	static KFHit cartesianBeamHit(RadialKFHit beamHit, double beamX, double beamY) {
+		RealMatrix radial = beamHit.getMeasurementNoiseMatrix();
+		final RealVector m = new ArrayRealVector(new double[]{beamX, beamY, beamHit.getMeasurementVector().getEntry(2)});
+		final RealMatrix R = MatrixUtils.createRealDiagonalMatrix(
+				new double[]{radial.getEntry(0, 0), radial.getEntry(0, 0), radial.getEntry(2, 2)});
+		final RealMatrix H = MatrixUtils.createRealMatrix(new double[][]{
+			{1, 0, 0, 0, 0, 0}, {0, 1, 0, 0, 0, 0}, {0, 0, 1, 0, 0, 0}
+		});
+		return new KFHit() {
+			@Override public RealVector getMeasurementVector() { return m; }
+			@Override public RealMatrix getMeasurementNoiseMatrix() { return R; }
+			@Override public RealVector getProjectionVector(RealVector x) { return x.getSubVector(0, 3); }
+			@Override public RealMatrix getProjectionMatrix(RealVector x) { return H; }
+			@Override public RealVector getInnovationVector(RealVector x) { return m.subtract(getProjectionVector(x)); }
+			@Override public double distance(Point3D p) { return Math.hypot(p.x() - beamX, p.y() - beamY); }
+			@Override public double getRadius() { return 0; }
+		};
 	}
 
 	private static void markFailedV2(Track track, Exception e) {
