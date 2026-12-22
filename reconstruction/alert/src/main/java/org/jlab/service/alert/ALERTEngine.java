@@ -40,6 +40,7 @@ import org.jlab.rec.ahdc.GlobalFit.CcdbConstants;
 import org.jlab.rec.ahdc.GlobalFit.GFitConfig;
 import org.jlab.rec.ahdc.GlobalFit.GFitConstants;
 import org.jlab.rec.ahdc.KalmanFilter.KalmanFilter;
+import org.jlab.rec.ahdc.KalmanFilter.MaterialMap;
 import org.jlab.rec.ahdc.KalmanFilter.RadialKFHit;
 import org.jlab.rec.ahdc.TrackFindingMode;
 import org.jlab.rec.ahdc.PreCluster.PreCluster;
@@ -93,9 +94,10 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  *       # gfitMinHits: 5       # optional: fit only tracks with at least this many fit hits (only with gfit); absent = all tracks
  *       # gfitWallUm: 55       # optional: target wall [um] of the fit, a number in [0, 1000); absent = the default wall
  *       useBeamOffsetTable: "false"   # add the ALERT beam offset of CCDB to the beam position (only with hcTier1 or gfit)
+ *       kfCorrectedGas: "false"       # corrected AHDC gas density, and helium inside r = 30 mm, in the Kalman filter
  * }</pre>
  *
- * The switches {@code gfit}, {@code gfitRecovery} and {@code useBeamOffsetTable} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
+ * The switches {@code gfit}, {@code gfitRecovery}, {@code useBeamOffsetTable} and {@code kfCorrectedGas} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
  * {@code gfitWallUm} a number in [0, 1000); any other value makes {@link #init()} fail. With {@code gfit} off the engine
  * output is unchanged and nothing of the fit is loaded. With it on, the fit runs after the second Kalman-filter pass and needs
  * the CCDB table /geometry/beam/position (plus /calibration/alert/ahdc/time_offsets and
@@ -118,6 +120,10 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  * index 0, 0, 0) is added to /geometry/beam/position, which gives the beam line in the AHDC frame, wherever this engine uses the
  * beam position: in the Kalman filter with {@code hcTier1} and in the global fit with {@code gfit}. No other detector reads the
  * table. Without it the offset is zero and a WARNING is logged at the run change. With the key off the table is not read.
+ *
+ * With {@code kfCorrectedGas: "true"} the Kalman filter uses the density of the AHDC gas at 1 atm and helium between the target
+ * and the AHDC, see {@link org.jlab.rec.ahdc.KalmanFilter.MaterialMap#generateMaterials(boolean)}. The global fit has its own
+ * material description, which does not depend on the key; it starts from the Kalman-filter track.
  *
  * @author  Whit Armstrong
  * @author  Noemie Pilleux
@@ -192,6 +198,9 @@ public class ALERTEngine extends ReconstructionEngine {
     /** add the ALERT beam offset table to the beam position (YAML useBeamOffsetTable). */
     private boolean beamOffsetOn = false;
 
+    /** corrected gas of the Kalman filter (YAML kfCorrectedGas). */
+    private boolean kfCorrectedGas = false;
+
     /** global track fit, constructed in init() only when gfit is on. */
     private GFitEngineAdapter gfit;
 
@@ -235,13 +244,14 @@ public class ALERTEngine extends ReconstructionEngine {
     }
 
     boolean isBeamOffsetOn() { return beamOffsetOn; }
+    boolean isKfCorrectedGas() { return kfCorrectedGas; }
     boolean isGfitOn() { return gfitOn; }
     boolean isGfitRecovery() { return gfitRecovery; }
     int getGfitMinHits() { return gfitMinHits; }
     double getGfitWallUm() { return gfitWallUm; }
 
     /**
-     * Read the gfit* and useBeamOffsetTable YAML keys and register AHDC::gtrack when gfit is on.
+     * Read the gfit*, useBeamOffsetTable and kfCorrectedGas YAML keys and register AHDC::gtrack when gfit is on.
      * @return false if a switch holds anything other than "true" or "false", gfitMinHits is not a non-negative
      *         integer or gfitWallUm not a number in [0, 1000)
      */
@@ -253,6 +263,7 @@ public class ALERTEngine extends ReconstructionEngine {
         Boolean on = readSwitch(config, "gfit", false);
         Boolean recovery = readSwitch(config, "gfitRecovery", true);
         Boolean beamOffset = readSwitch(config, "useBeamOffsetTable", false);
+        Boolean gas = readSwitch(config, "kfCorrectedGas", false);
         int minHits = readCount(config, "gfitMinHits");
         String wallStr = config.apply("gfitWallUm");
         double wallUm = Double.NaN;
@@ -268,10 +279,11 @@ public class ALERTEngine extends ReconstructionEngine {
                 wallOk = false;
             }
         }
-        if (on == null || recovery == null || beamOffset == null || minHits < 0 || !wallOk) return false;
+        if (on == null || recovery == null || beamOffset == null || gas == null || minHits < 0 || !wallOk) return false;
         gfitOn = on;
         gfitRecovery = recovery;
         beamOffsetOn = beamOffset;
+        kfCorrectedGas = gas;
         gfitMinHits = minHits;
         gfitWallUm = wallUm;
         if (gfitOn) this.registerOutputBank("AHDC::gtrack");
@@ -885,6 +897,7 @@ public class ALERTEngine extends ReconstructionEngine {
         KF.set_atof_alignement(atof_alignement);
         KF.set_vz_constraint(vz_constraint);
         KF.set_beam(beamX, beamY);
+        if (kfCorrectedGas) KF.set_materials(MaterialMap.generateMaterials(true));
         KF.set_vertex_flag(IsVertexDefined);
 
         /// Do a first propagation

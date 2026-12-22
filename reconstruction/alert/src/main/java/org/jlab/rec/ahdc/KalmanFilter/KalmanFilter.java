@@ -64,6 +64,9 @@ public class KalmanFilter {
 
 	HashMap<String, Material> materialHashMap = MaterialMap.generateMaterials();
 
+	/** Replaces the default materials (see {@link MaterialMap}). */
+	public void set_materials(HashMap<String, Material> materials) {this.materialHashMap = materials;}
+
 	private PDGParticle particle;
 	private int Niter = 40; // number of iterations for the Kalman Filter
 	private double vz_constraint = 0;

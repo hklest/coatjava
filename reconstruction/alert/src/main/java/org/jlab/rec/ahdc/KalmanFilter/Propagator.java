@@ -67,6 +67,7 @@ public class Propagator {
 			prev_prev_stepper.copyContent(prev_stepper);
 			prev_stepper.copyContent(stepper);
 			prev_R = stepper.r();
+			stepper.material = gasAt(stepper, materialHashMap);
 			// Take a step
 			RK4.doOneStep(stepper);
 			// compute distance with respect to the hit
@@ -157,6 +158,15 @@ public class Propagator {
 
 	}
 
+	/** The material of the next step: outside the target, helium or AHDC gas by radius if the map has the helium, else unchanged. */
+	private static Material gasAt(Stepper stepper, HashMap<String, Material> materialHashMap) {
+		Material helium = materialHashMap.get(MaterialMap.HELIUM);
+		if (helium == null) return stepper.material;
+		Material gas = materialHashMap.get("BONuS12Gas");
+		if (stepper.material != gas && stepper.material != helium) return stepper.material;
+		return stepper.r() < MaterialMap.HELIUM_RMAX ? helium : gas;
+	}
+
 	public RealVector f(Stepper stepper, KFHit hit, HashMap<String, Material> materialHashMap) {
 		propagate(stepper, hit, materialHashMap);
 		return new ArrayRealVector(stepper.y);
@@ -175,6 +185,7 @@ public class Propagator {
 		for (int i = 0; i < nSteps; i++) {
 			stepper.h = h;
 			stepper.material = materialHashMap.get(stepper.r() < 3 ? "deuteriumGas" : "BONuS12Gas");
+			stepper.material = gasAt(stepper, materialHashMap);
 			RK4.doOneStep(stepper);
 		}
 	}
