@@ -160,6 +160,39 @@ public class ModeAHDCTest {
     }
 
     @Test
+    public void testKeepBothPeaks() {
+        short[] late = { // two main peaks, one row today: the first
+            260, 260, 260, 260, 260, 270, 350, 520, 660, 720,
+            640, 560, 490, 550, 690, 860, 980, 1020, 910, 720,
+            520, 380, 300, 265, 260, 260, 260, 260, 260, 260
+        };
+        short[] early = { // early pre-pulse, one row today: the second
+            260, 260, 260, 260, 360, 420, 350, 280, 340, 490,
+            680, 860, 960, 1000, 980, 860, 680, 500, 360, 290,
+            265, 260, 260, 260, 260, 260, 260, 260, 260, 260
+        };
+        checkBothPeaks(late, 9, 17, 0);
+        checkBothPeaks(early, 5, 13, 1);
+        // a single peak gives one pulse
+        assertEquals(1, new ModeAHDC(true, true).extract(null, 0, 0L, 0L, makeCleanPulse(30, 260.0, 12, 750.0)).size());
+        // without the high-occupancy mode the option does nothing
+        assertEquals(1, new ModeAHDC(false, true).extract(null, 0, 0L, 0L, late.clone()).size());
+    }
+
+    private static void checkBothPeaks(short[] wf, int bin1, int bin2, int kept) {
+        List<Pulse> both = new ModeAHDC(true, true).extract(null, 7, 0L, 0L, wf.clone());
+        assertEquals(2, both.size());
+        assertEquals(bin1 * 48.0f, both.get(0).time, 48.0f);
+        assertEquals(bin2 * 48.0f, both.get(1).time, 48.0f);
+        assertTrue(both.get(0).leadingEdgeTime < both.get(1).leadingEdgeTime);
+        Pulse one = single(7, 0L, wf.clone());
+        for (Pulse p : both) assertEquals(7, p.id); // both rows point to the same waveform
+        assertEquals(one.leadingEdgeTime, both.get(kept).leadingEdgeTime, 0.0f);
+        assertEquals(one.timeOverThreshold, both.get(kept).timeOverThreshold, 0.0f);
+        assertEquals(one.adcMax, both.get(kept).adcMax, 0.0f);
+    }
+
+    @Test
     public void testEarlyPrePulsePileupVsMainPeak() {
         // Early pre-pulse at bin 5, valley at bin 7, main peak at bin 13
         short[] wf = {

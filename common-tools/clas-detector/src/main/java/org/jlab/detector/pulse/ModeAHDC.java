@@ -31,6 +31,7 @@ public class ModeAHDC extends HipoExtractor  {
 
     //High-occupancy mode, see the class description
     private final boolean highRate;
+    private final boolean keepBothPeaks;
 
     //Number of samples defining the high-occupancy tail-baseline trigger
     private final int nBaselineSamples = 4;
@@ -88,7 +89,16 @@ public class ModeAHDC extends HipoExtractor  {
      * @param highRate enable the high-occupancy extraction (tail-aware baseline, pile-up splitting, ...)
      */
     public ModeAHDC(boolean highRate) {
+        this(highRate, false);
+    }
+
+    /**
+     * @param highRate enable the high-occupancy extraction
+     * @param keepBothPeaks with highRate, return both pulses of a waveform with two separated peaks instead of one
+     */
+    public ModeAHDC(boolean highRate, boolean keepBothPeaks) {
         this.highRate = highRate;
+        this.keepBothPeaks = keepBothPeaks;
     }
     
     /**
@@ -680,7 +690,10 @@ public class ModeAHDC extends HipoExtractor  {
 
         List<AHDCPulse> out = new ArrayList<>();
         boolean earlyPrePulse = (bestP1 <= 5 && corr[bestP2] > corr[bestP1]);
-        if (earlyPrePulse) {
+        if (keepBothPeaks) {
+            out.add(extractPeak1Bounded(p, corr, bestP1, bestV));
+            out.add(extractPeak2Bounded(p, corr, bestV, effN));
+        } else if (earlyPrePulse) {
             out.add(extractPeak2Bounded(p, corr, bestV, effN));
         } else {
             out.add(extractPeak1Bounded(p, corr, bestP1, bestV));

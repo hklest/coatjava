@@ -47,6 +47,9 @@ public class AHDCEngine extends ReconstructionEngine {
     /** hcTier1 key of this engine, null before init(). */
     private Boolean tier1 = null;
 
+    /** YAML key pulseKeepBothPeaks: with hcTier1, both pulses of a waveform with two separated peaks become AHDC::adc rows. */
+    private boolean keepBothPeaks = false;
+
     int Run = -1;
 
     public AHDCEngine() { super("ALERT", "ouillon", "1.0.1"); }
@@ -128,12 +131,29 @@ public class AHDCEngine extends ReconstructionEngine {
         ahdcStatusTable = statusTable(this, "AHDC", "/calibration/alert/ahdc/status", 3, statusApply, run);
     }
 
+    boolean isKeepBothPeaks() { return keepBothPeaks; }
+
+    /** @return false, with a SEVERE message, on a value other than "true", "false" or none */
+    boolean readPulseConfig(String v) {
+        if (v != null && !"true".equals(v) && !"false".equals(v)) {
+            LOGGER.severe("Invalid option parsed for AHDC pulseKeepBothPeaks: " + v);
+            return false;
+        }
+        keepBothPeaks = "true".equals(v);
+        return true;
+    }
+
     @Override
     public boolean init() {
 
         tier1 = AlertTier1.configure(this.getEngineConfigString(AlertTier1.YAML_KEY));
+        if (!readPulseConfig(this.getEngineConfigString("pulseKeepBothPeaks"))) {
+            setFatal(); // the framework ignores the return value of init()
+            return false;
+        }
         // the tier-1 switch selects the high-occupancy pulse extraction
-        ahdcExtractor = AlertTier1.on() ? new ModeAHDC(true) : new ModeAHDC();
+        ahdcExtractor = AlertTier1.on() ? new ModeAHDC(true, keepBothPeaks) : new ModeAHDC();
+        if (keepBothPeaks && !AlertTier1.on()) LOGGER.warning("pulseKeepBothPeaks has no effect without hcTier1");
 
         Map<String, Integer> tableMap = new HashMap<>();
         tableMap.put("/calibration/alert/ahdc/time_offsets", 3);
