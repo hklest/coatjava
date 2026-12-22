@@ -263,7 +263,7 @@ public class VertexKFHitTest {
         KFitter fCart = kf.fitV2(tCart, startAtBeam, hits1, cartConstrained, propagator);
         KFitter fRad = kf.fitV2(tRad, startAtBeam, hits2, radConstrained, propagator);
         assertEquals(fRad.getStateEstimationVector().getDimension(), fCart.getStateEstimationVector().getDimension());
-        assertEquals(tRad.get_ndf(), tCart.get_ndf());
+        assertEquals(tRad.get_fit_ndf(), tCart.get_fit_ndf());
         RealVector xCart = fCart.getStateEstimationVector();
         for (int i = 0; i < 6; i++) {
             assertTrue(Double.isFinite(xCart.getEntry(i)));
@@ -280,7 +280,7 @@ public class VertexKFHitTest {
                 MatrixUtils.createRealDiagonalMatrix(new double[]{0.09, 0.09, 1e10}));
         KFitter fFreeZ = kf.fitV2(tFreeZ, startAtBeam, hitsFreeZ, cartFreeZ, propagator);
         assertNotNull(fFreeZ);
-        assertEquals(tCart.get_ndf() - 1, tFreeZ.get_ndf());
+        assertEquals(tCart.get_fit_ndf() - 1, tFreeZ.get_fit_ndf());
     }
 
     @Test
