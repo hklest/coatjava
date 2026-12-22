@@ -22,15 +22,13 @@ public class AHDCClusterFinder {
 
 	public AHDCClusterFinder(boolean requireZInChamber) {this.requireZInChamber = requireZInChamber;}
 
-	/** The two wire layers must cross at a z inside the chamber, [-198, 172.5] mm. */
+	/** The two wire layers must cross at a z inside the chamber, [-198, 172.5] mm; pairs on both sides of phi = 0 are rejected. */
 	private boolean acceptableStereoPair(PreCluster first, PreCluster second) {
 		if (!requireZInChamber) return true;
 		Line3D line1 = first.get_hits_list().isEmpty() ? null : first.get_hits_list().get(0).getLine();
 		Line3D line2 = second.get_hits_list().isEmpty() ? null : second.get_hits_list().get(0).getLine();
 		if (line1 == null || line2 == null) return false;
-		double twist1 = Math.atan2(line1.end().y(), line1.end().x()) - Math.atan2(line1.origin().y(), line1.origin().x());
-		double twist2 = Math.atan2(line2.end().y(), line2.end().x()) - Math.atan2(line2.origin().y(), line2.origin().x());
-		double dTwist = twist1 - twist2;
+		double dTwist = AHDCCluster.stereoTwistFromLine(line1) - AHDCCluster.stereoTwistFromLine(line2);
 		if (Math.abs(dTwist) < 1.0e-3 || Math.abs(first.get_Phi() - second.get_Phi()) > Math.PI) return false;
 		double z = (first.get_Phi() - second.get_Phi()) / dTwist * (line1.end().z() - line1.origin().z()) + line1.end().z();
 		return z >= -198.0 && z <= 172.5;

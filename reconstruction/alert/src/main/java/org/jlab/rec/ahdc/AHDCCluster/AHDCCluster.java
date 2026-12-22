@@ -38,7 +38,7 @@ public class AHDCCluster {
 		while (a < -Math.PI) a += 2.0 * Math.PI;
 		return a;
 	}
-	private static double stereoTwistFromLine(Line3D line) {
+	static double stereoTwistFromLine(Line3D line) {
 		if (line == null) {
 			return 0.0;
 		}

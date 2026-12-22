@@ -117,14 +117,13 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  * <ul>
  * <li>a cluster with only one stereo layer gives no helix point, so a track with fewer than 3 points keeps zero parameters in
  * AHDC::track (every Mode);</li>
- * <li>the helix points are weighted by the inverse stereo z variance, in the point selection and in the fit, and so is the
+ * <li>the helix points are weighted by the inverse stereo z variance, in the point selection and, in azimuth and z, in the fit; so is the
  * AHDC::docaclusters weight (every Mode);</li>
- * <li>the classical cluster finder rejects a stereo pair whose layers cross outside z = [-198, 172.5] mm. It runs with Mode
+ * <li>the classical cluster finder rejects a stereo pair whose layers cross outside z = [-198, 172.5] mm or lie on both sides of cluster phi = 0. It runs with Mode
  * CV_Distance and CV_Hough, in the AI_MLP fallback for events with more than 300 hits and, only with {@code hcTier1}, in the
  * AI_GNN fallback; the AI_GNN and AI_MLP track finding itself is not affected.</li>
  * </ul>
- * All three act with and without {@code hcTier1}. With it, the Kalman filter takes its start state from the wires when a track
- * has at least 3 hits, so the helix fit changes affect it less.
+ * All three act with and without {@code hcTier1}.
  *
  * The master key {@code hcTier1: "true"} (global section of the YAML, see {@link AlertTier1}; off by default) turns on the
  * high-occupancy reconstruction changes of this engine: the beam position of the run in the Kalman filter (CCDB table

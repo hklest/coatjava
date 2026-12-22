@@ -25,7 +25,11 @@ public class HelixStereoErrorsTest {
 
     /** One-hit precluster at azimuth phi (cluster convention) on a wire twisted by +-TWIST. */
     private static PreCluster preCluster(int superLayer, double radius, double phi, double twist, int nWires) {
-        double a = 0.5;
+        return preCluster(superLayer, radius, phi, twist, nWires, 0.5);
+    }
+
+    /** As above, with the azimuth a (atan2 convention) of the wire at its lower end. */
+    private static PreCluster preCluster(int superLayer, double radius, double phi, double twist, int nWires, double a) {
         Line3D wire = new Line3D(radius * Math.cos(a), radius * Math.sin(a), -150,
                 radius * Math.cos(a + twist), radius * Math.sin(a + twist), 150);
         Hit hit = new Hit(1, superLayer, 1, 1, 0.5, 200, 100) {
@@ -53,8 +57,12 @@ public class HelixStereoErrorsTest {
     }
 
     private static int nClusters(boolean requireZInChamber, double otherPhi) {
+        return nClusters(requireZInChamber, otherPhi, 0.5);
+    }
+
+    private static int nClusters(boolean requireZInChamber, double otherPhi, double azimuth) {
         AHDCClusterFinder finder = new AHDCClusterFinder(requireZInChamber);
-        finder.findCluster(List.of(preCluster(1, 32, 2.0, TWIST, 47), preCluster(2, 44, otherPhi, -TWIST, 56)));
+        finder.findCluster(List.of(preCluster(1, 32, 2.0, TWIST, 47, azimuth), preCluster(2, 44, otherPhi, -TWIST, 56, azimuth)));
         return finder.get_AHDCClusters().size();
     }
 
@@ -64,6 +72,8 @@ public class HelixStereoErrorsTest {
         assertEquals(1, nClusters(true, 2.35));
         assertEquals(1, nClusters(false, 1.8)); // z = 236 mm
         assertEquals(0, nClusters(true, 1.8));
+        assertEquals(1, nClusters(true, 2.6, Math.PI - 0.1)); // the first wire passes azimuth pi
+        assertEquals(1, nClusters(true, 2.6, -Math.PI + 0.1)); // the second one does
     }
 
     @Test
