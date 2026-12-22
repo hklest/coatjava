@@ -187,6 +187,7 @@ public class ModeAHDCTest {
         assertTrue(both.get(0).leadingEdgeTime < both.get(1).leadingEdgeTime);
         Pulse one = single(7, 0L, wf.clone());
         for (Pulse p : both) assertEquals(7, p.id); // both rows point to the same waveform
+        for (Pulse p : both) assertEquals(p.timeOverThreshold < 225 ? 4 : 3, p.wftype); // a short pulse is type 4
         assertEquals(one.leadingEdgeTime, both.get(kept).leadingEdgeTime, 0.0f);
         assertEquals(one.timeOverThreshold, both.get(kept).timeOverThreshold, 0.0f);
         assertEquals(one.adcMax, both.get(kept).adcMax, 0.0f);
@@ -276,6 +277,16 @@ public class ModeAHDCTest {
         assertEquals(0, adcBank.getShort("windex", 0));
         assertEquals(202, adcBank.getShort("component", 1));
         assertEquals(1, adcBank.getShort("windex", 1));
+
+        // with both peaks kept, the pileup waveform gives two rows of the same wire
+        new ModeAHDC(true, true).update(nSamples, null, wfBank, adcBank);
+        assertEquals(3, adcBank.getRows());
+        int[] component = {101, 101, 202};
+        int[] windex = {0, 0, 1};
+        for (int row = 0; row < 3; row++) {
+            assertEquals(component[row], adcBank.getShort("component", row));
+            assertEquals(windex[row], adcBank.getShort("windex", row));
+        }
     }
 
     @Test
