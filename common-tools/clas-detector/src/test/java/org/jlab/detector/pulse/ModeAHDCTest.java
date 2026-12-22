@@ -280,6 +280,30 @@ public class ModeAHDCTest {
     }
 
     @Test
+    public void testPeakMeanAmplitudeAndTailPeakOutsideBaseline() {
+        // Clean pulse: with peakMean the amplitude is the mean of the 3 baseline-subtracted samples around the peak
+        short[] clean = makeCleanPulse(30, 260.0, 12, 600.0);
+        Pulse parabola = single(0, 0L, clean.clone());
+        Pulse mean = new ModeAHDC(true, true).extract(null, 0, 0L, 0L, clean.clone()).get(0);
+        float mean3 = (clean[11] + clean[12] + clean[13]) / 3.0f - mean.pedestal;
+        assertEquals(mean3, mean.adcMax, 0.01f);
+        assertTrue("the parabola maximum is above the mean", parabola.adcMax > mean.adcMax + 1.0f);
+
+        // Decaying tail of an earlier hit: with peakMean the peak is not searched in the first 4 samples
+        short[] tail = {908, 862, 800, 708, 620, 535, 469, 434, 418, 407, 391, 380, 356, 334, 0, 0,
+                        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+        Pulse t = new ModeAHDC(true, true).extract(null, 0, 0L, 0L, tail.clone()).get(0);
+        assertTrue("tail peak must lie outside the baseline samples", t.time >= 3.5f * 48.0f);
+        assertTrue("without peakMean it is inside them", single(0, 0L, tail.clone()).time < 3.5f * 48.0f);
+
+        // no effect without the high-occupancy mode
+        Pulse stock = new ModeAHDC().extract(null, 0, 0L, 0L, clean.clone()).get(0);
+        Pulse stockMean = new ModeAHDC(false, true).extract(null, 0, 0L, 0L, clean.clone()).get(0);
+        assertEquals(stock.adcMax, stockMean.adcMax, 0.0f);
+        assertEquals(stock.time, stockMean.time, 0.0f);
+    }
+
+    @Test
     public void testDefaultModeUnchanged() {
         // The default constructor keeps the stock algorithm: no tail model, no pile-up splitting,
         // last threshold crossing, ToT cut at 300 ns.

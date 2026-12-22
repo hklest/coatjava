@@ -63,6 +63,11 @@ public class AHDCEngine extends ReconstructionEngine {
         return Boolean.parseBoolean(engine.getEngineConfigString("useStatusTable", "false"));
     }
 
+    /** Switch of the 3-sample mean amplitude in the high-occupancy pulse extraction: the engine YAML key {@code hcPeakMean}, off unless "true". */
+    static boolean usePeakMean(ReconstructionEngine engine) {
+        return Boolean.parseBoolean(engine.getEngineConfigString("hcPeakMean", "false"));
+    }
+
     /**
      * Reads a CCDB table that may be absent: null when CCDB has no such table, or no data in it for the run (logged at FINE).
      * Any other failure, e.g. of the connection, also gives null but is logged as a WARNING, so it cannot pass for an absent table.
@@ -120,8 +125,8 @@ public class AHDCEngine extends ReconstructionEngine {
     public boolean init() {
 
         AlertTier1.configure(this.getEngineConfigString(AlertTier1.YAML_KEY));
-        // the tier-1 switch selects the high-occupancy pulse extraction
-        ahdcExtractor = AlertTier1.on() ? new ModeAHDC(true) : new ModeAHDC();
+        // the tier-1 switch selects the high-occupancy pulse extraction, hcPeakMean its variant of the amplitude
+        ahdcExtractor = AlertTier1.on() ? new ModeAHDC(true, usePeakMean(this)) : new ModeAHDC();
 
         Map<String, Integer> tableMap = new HashMap<>();
         tableMap.put("/calibration/alert/ahdc/time_offsets", 3);

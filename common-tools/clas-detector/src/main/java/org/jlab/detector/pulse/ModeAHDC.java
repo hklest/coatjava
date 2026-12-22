@@ -16,7 +16,9 @@ import org.jlab.utils.groups.NamedEntry;
  * An opt-in high-occupancy mode (constructor argument) adds, on top of the algorithm above:
  * a tail-aware baseline for pulses riding on the decaying tail of an earlier hit, first threshold
  * crossing on the rising edge, a falling-edge clip fix, a ToT cut of 225 ns, and pile-up waveform
- * type 3 with bounded sub-window extraction (one pulse kept per waveform).
+ * type 3 with bounded sub-window extraction (one pulse kept per waveform). A second constructor argument changes
+ * two steps of that mode: the amplitude is the mean of the 3 samples around the peak instead of the maximum of their
+ * parabola, and with a tail baseline the peak is searched outside the first (baseline) samples.
  *
  * To do list:
  * - read pedestal from the DB when a baseline cannot be computed
@@ -31,6 +33,8 @@ public class ModeAHDC extends HipoExtractor  {
 
     //High-occupancy mode, see the class description
     private final boolean highRate;
+    //3-sample mean amplitude and tail peak outside the baseline samples, in the high-occupancy mode only
+    private final boolean peakMean;
 
     //Number of samples defining the high-occupancy tail-baseline trigger
     private final int nBaselineSamples = 4;
@@ -88,7 +92,17 @@ public class ModeAHDC extends HipoExtractor  {
      * @param highRate enable the high-occupancy extraction (tail-aware baseline, pile-up splitting, ...)
      */
     public ModeAHDC(boolean highRate) {
+        this(highRate, false);
+    }
+
+    /**
+     * @param highRate enable the high-occupancy extraction (tail-aware baseline, pile-up splitting, ...)
+     * @param peakMean in the high-occupancy extraction, use the mean of the 3 samples around the peak as amplitude and
+     *        search the peak of a pulse on a tail outside the baseline samples; no effect without highRate
+     */
+    public ModeAHDC(boolean highRate, boolean peakMean) {
         this.highRate = highRate;
+        this.peakMean = highRate && peakMean;
     }
     
     /**
@@ -328,8 +342,8 @@ public class ModeAHDC extends HipoExtractor  {
 
         /// --- With a tail baseline the maximum is searched on the reduced signal, as the raw maximum can be the tail itself
         if (p.tailAmp > 0.0) {
-            p.binMax = 0;
-            for (int bin = 1; bin < p.numberOfBins; bin++) {
+            p.binMax = peakMean ? nBaselineSamples : 0;
+            for (int bin = p.binMax + 1; bin < p.numberOfBins; bin++) {
                 if (p.samplesCorr[bin] > p.samplesCorr[p.binMax]) p.binMax = bin;
             }
         }
@@ -342,7 +356,7 @@ public class ModeAHDC extends HipoExtractor  {
                 float[] x = {p.binMax-1, p.binMax, p.binMax+1};
                 float[] y = {p.samplesCorr[p.binMax-1], p.samplesCorr[p.binMax], p.samplesCorr[p.binMax+1]};
                 float[] r = parabolicInterpolation(x, y);
-                p.adcMax = r[1]; 
+                p.adcMax = peakMean ? (y[0] + y[1] + y[2]) / 3.0f : r[1];
                 float fittedBinMax = r[0];
                 p.time = fittedBinMax*this.samplingTime;
             }
