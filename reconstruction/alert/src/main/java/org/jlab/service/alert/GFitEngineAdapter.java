@@ -84,7 +84,7 @@ import org.jlab.utils.groups.IndexedTable;
  * With a forced hypothesis (YAML gfitSpecies) every fit uses it; for charge 2 the ATOF table is
  * {@link AtofPositionTable#helium}. The optional gfit_vertex_prior table (also in {@link #NEW_TABLES}, read only then) shifts and
  * widens the z prior per electron polar-angle bin; without it the configured prior is kept, with one WARNING per run. The time
- * and dE/dx terms keep their proton model.
+ * term uses the flight time of the hypothesis with constants calibrated on protons; the dE/dx term keeps its proton model.
  * <p>
  * With gfitSpecies auto the fit is that of the forced proton. Each track is then scored, the surviving hypotheses are refitted and a
  * default label is chosen ({@link SpeciesFit#run}); AHDC::gspecies and AHDC::gparticle are appended. The optional gfit_species_* and
@@ -174,7 +174,7 @@ final class GFitEngineAdapter {
         return c.withAtofTimeHasStartSub(tier1 && atofTimeHasStartSub);
     }
 
-    /** the tables of the fit that are not in the official CCDB: the ATOF position parameters, the bar z recalibration, the ALERT beam offset
+    /** the tables of the fit that are not in the official CCDB: the ATOF position parameters, the bar z recalibration, the ALERT beam offset,
      * the tables of the time and dE/dx terms, the vertex prior of gfitSpecies and the species tables of gfitSpecies auto. */
     static final Set<String> NEW_TABLES = newTables();
 

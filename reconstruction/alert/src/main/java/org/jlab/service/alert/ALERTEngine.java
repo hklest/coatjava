@@ -126,7 +126,8 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  * He3 and He4 the ATOF z likelihoods are flat; the z prior takes its shift and width per electron polar-angle bin from the
  * optional table /calibration/alert/ahdc/gfit_vertex_prior (without it the configured prior, one WARNING per run). The target
  * wall of the material stack is {@code gfitWallUm} when given, and otherwise 55 um instead of the 60 um of the fit with the key
- * off (also for "p"). The terms of {@code gfitTime} and {@code gfitDedx} still use the proton model.
+ * off (also for "p"). {@code gfitTime} then uses the
+ * flight time of that particle with constants calibrated on protons; {@code gfitDedx} still uses the proton model.
  *
  * With {@code gfitSpecies: "auto"} AHDC::gtrack is the proton fit (that of "p"). Every track is then scored with dE/dx and ATOF
  * wedge time-of-flight likelihoods of p, d, t, He3 and He4, the hypotheses within the score window of the best one (He4 not with a

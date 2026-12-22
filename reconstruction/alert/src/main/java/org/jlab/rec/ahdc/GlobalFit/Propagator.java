@@ -21,8 +21,8 @@ public final class Propagator {
 
 	static final double KAPPA = 0.299792458e-3;  // GeV/c per T mm
 	static final double CMMNS = 299.792458;
-	/** proton values; read by DedxHits and the tests. zr2 is 1 for every hypothesis. */
-	static final double MASS = 0.938272088, ZP = 1.0, ZR2 = 1.0;
+	/** proton mass [GeV], also read by DedxHits; ZR2 is 1 for every hypothesis. */
+	static final double MASS = 0.938272088, ZR2 = 1.0;
 	static final double T_FLOOR = 0.3;  // MeV
 	private static final int NC = GFitWorkspace.NC;
 
