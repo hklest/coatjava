@@ -61,7 +61,7 @@ import org.jlab.utils.groups.IndexedTable;
  * is the first pid-11 row of REC::Particle (none, or one in the Forward Tagger, whose vz is not measured: z prior off, flag 64); the start time is REC::Event startTime (a value
  * &le; 0 counts as none); the ATOF rows are ATOF::hits with their bank times. The recovery pool is every AHDC::adc row on
  * no track and not masked by the channel status, converted with {@link HitReader#calibratedTime} and {@link HitReader#timeToDistance}.
- * The fit is for protons only, with the energy loss of a hydrogen gas target.
+ * The fit is for protons only unless {@code gfitSpecies} is set, with the energy loss of a hydrogen gas target.
  * <p>
  * Per run: field grid sampled from the solenoid map as MAGFIELDS configured it, at the position of the AHDC in the map, and the
  * magnitude and sign of the helix-model field from it, wire geometry from the engine's detector,
