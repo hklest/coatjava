@@ -17,6 +17,7 @@ public class Stepper {
 	public Material material; // managed in Propagator
 	public double   s; 
 	public double   sumRadLenFrac;
+	public double   sumDensZA; // sum of density * Z/A * step length [g/cm3 mm]
 	public double   sTot        = 0; 
 	public double   s_drift     = 0; 
 	public boolean  is_in_drift = false; 
@@ -34,6 +35,7 @@ public class Stepper {
 		this.material = stepper.material;
 		this.s = stepper.s;
 		this.sumRadLenFrac = stepper.sumRadLenFrac;
+		this.sumDensZA = stepper.sumDensZA;
 		this.sTot = stepper.sTot;
 		this.s_drift = stepper.s_drift;
 		this.is_in_drift = stepper.is_in_drift;
@@ -48,6 +50,7 @@ public class Stepper {
 		this.material = stepper.material;
 		this.s = stepper.s;
 		this.sumRadLenFrac = stepper.sumRadLenFrac;
+		this.sumDensZA = stepper.sumDensZA;
 		this.sTot = stepper.sTot;
 		this.s_drift = stepper.s_drift;
 		this.is_in_drift = stepper.is_in_drift;
@@ -59,6 +62,7 @@ public class Stepper {
 	public void initialize(boolean direction) {
 		this.s           = 0;
 		this.sumRadLenFrac = 0;
+		this.sumDensZA   = 0;
 		this.dEdx        = 0;
 		this.direction   = direction;
 		this.is_in_drift = false;

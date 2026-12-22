@@ -94,6 +94,10 @@ public class KFitter {
 
 		double K           = 0.000307075;
 		double sigma2_dE   = stepper.material.getDensity() * K * stepper.material.getZoverA() / beta2 * tmax * s / 10 * (1.0 - beta2 / 2) * 1000 * 1000;//in MeV^2
+		// corrected gas (the map has the helium): every material crossed, the target wall included, not that of the last step
+		if (materialHashMap.containsKey(MaterialMap.HELIUM)) {
+			sigma2_dE = stepper.sumDensZA * K / beta2 * tmax / 10 * (1.0 - beta2 / 2) * 1000 * 1000;
+		}
 		double radArg      = (E + dE) * (E + dE) - mass * mass;
 		if (!Double.isFinite(sigma2_dE) || sigma2_dE < 0.0 || !Double.isFinite(radArg) || radArg <= 0.0) {
 			throw new IllegalStateException("non-finite energy-loss straggling in predict");

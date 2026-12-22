@@ -54,6 +54,7 @@ public class RungeKutta4 {
 
 		stepper.s += h;
 		if (AlertTier1.on()) stepper.sumRadLenFrac += (h / 10.0) / material_.getX0();
+		stepper.sumDensZA += material_.getDensity() * material_.getZoverA() * h;
 		if (stepper.is_in_drift) stepper.s_drift += h;
 
 		if (stepper.direction) stepper.sTot += h;
