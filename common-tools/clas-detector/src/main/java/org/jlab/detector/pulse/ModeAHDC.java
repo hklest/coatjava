@@ -18,7 +18,8 @@ import org.jlab.utils.groups.NamedEntry;
  * crossing on the rising edge, a falling-edge clip fix, a ToT cut of 225 ns, and pile-up waveform
  * type 3 with bounded sub-window extraction (one pulse kept per waveform). A second constructor argument changes
  * two steps of that mode: the amplitude is the mean of the 3 samples around the peak instead of the maximum of their
- * parabola, and with a tail baseline the peak is searched outside the first (baseline) samples.
+ * parabola, and with a tail baseline the peak is searched outside the first (baseline) samples. Saturated pulses and
+ * the sub-window pulses of type 3 keep their amplitude.
  *
  * To do list:
  * - read pedestal from the DB when a baseline cannot be computed
@@ -33,7 +34,6 @@ public class ModeAHDC extends HipoExtractor  {
 
     //High-occupancy mode, see the class description
     private final boolean highRate;
-    //3-sample mean amplitude and tail peak outside the baseline samples, in the high-occupancy mode only
     private final boolean peakMean;
 
     //Number of samples defining the high-occupancy tail-baseline trigger
@@ -359,6 +359,8 @@ public class ModeAHDC extends HipoExtractor  {
                 p.adcMax = peakMean ? (y[0] + y[1] + y[2]) / 3.0f : r[1];
                 float fittedBinMax = r[0];
                 p.time = fittedBinMax*this.samplingTime;
+                // no parabola maximum on a falling edge
+                if (peakMean && !(y[1] > y[0] && y[1] >= y[2])) p.time = p.binMax*this.samplingTime;
             }
         } else {
             // Special treatment for saturated signals

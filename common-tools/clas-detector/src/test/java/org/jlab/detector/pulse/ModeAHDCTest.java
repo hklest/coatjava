@@ -303,6 +303,21 @@ public class ModeAHDCTest {
         assertEquals(stock.time, stockMean.time, 0.0f);
     }
 
+    /** With peakMean the largest searched sample of a tail can lie on its falling edge; the time must stay inside the waveform. */
+    @Test
+    public void testPeakMeanTimeStaysInsideTheWaveform() {
+        java.util.Random rnd = new java.util.Random(1);
+        ModeAHDC ext = new ModeAHDC(true, true);
+        for (int k = 0; k < 20000; k++) {
+            short[] wf = new short[30];
+            double amp = 200 + 1000 * rnd.nextDouble(), tau = 3 + 10 * rnd.nextDouble();
+            for (int i = 0; i < wf.length; i++) wf[i] = (short) Math.round(260 + amp * Math.exp(-i / tau) + 5 * rnd.nextGaussian());
+            for (Pulse p : ext.extract(null, 0, 0L, 0L, wf)) {
+                assertTrue("waveform " + k + " time " + p.time, p.time >= 0 && p.time <= 29 * 48.0f);
+            }
+        }
+    }
+
     @Test
     public void testDefaultModeUnchanged() {
         // The default constructor keeps the stock algorithm: no tail model, no pile-up splitting,
