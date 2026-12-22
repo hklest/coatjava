@@ -647,6 +647,50 @@
       }
     ]
   }, {
+    "name": "AHDC::gspecies",
+    "group": 23000,
+    "item": 29,
+    "info": "Species likelihoods of the global fit (ALERT gfitSpecies auto only): one row per track and hypothesis (p d t He3 He4, 5 rows per track, same track order as AHDC::gtrack). Each hypothesis is scored with a dE/dx and a time-of-flight log-likelihood at its vertex momentum for the rigidity of the proton fit; hypotheses within the score window of the best one are refitted and scored again at their own fit, and AHDC::gparticle carries the default label. The constants come from the CCDB tables gfit_species_dedx, gfit_species_floor, gfit_species_response and gfit_species_rule. The t and He3 responses are not calibrated on data (flag 4); do not rely on them. AHDC::gtrack is unchanged and stays the proton fit.",
+    "entries": [
+      {"name": "trackid", "type": "S", "info": "track id, as AHDC::gtrack and AHDC::kftrack"},
+      {"name": "pid", "type": "I", "info": "PDG code of the hypothesis of the row: 2212 p, 1000010020 d, 1000010030 t, 1000020030 He3, 1000020040 He4; rows of a track come in this order"},
+      {"name": "status", "type": "B", "info": "0 fitted: the row is the proton fit (p row) or a refit under its own hypothesis (own kinematics, cost and likelihoods); 1 pruned (scored at the proton fit, p along its direction); 2 vetoed by the wedge hit (He4 only); 3 the fit failed or the track was not scored (all values NaN, ll_dedx NaN, ll_tof 0, n_dedx 0)"},
+      {"name": "flags", "type": "B", "info": "bit flags: 1 chosen (the hypothesis of the default label), 2 no calibrated ATOF time for the run or no usable wedge time on the track (ll_tof is 0), 4 the response of the hypothesis is scaled and not calibrated on data (t and He3), 8 no dE/dx likelihood (no species dE/dx constants for the run or no usable hits: ll_dedx is NaN)"},
+      {"name": "p", "type": "F", "info": "vertex momentum of the hypothesis in MeV: the fit's own for status 0, otherwise the momentum that has the same mid-chamber rigidity (r = 55 mm) as the fit, NaN if status 3"},
+      {"name": "px", "type": "F", "info": "px in MeV, direction of the fit at the vertex, magnitude p"},
+      {"name": "py", "type": "F", "info": "py in MeV"},
+      {"name": "pz", "type": "F", "info": "pz in MeV"},
+      {"name": "x", "type": "F", "info": "x of the point of closest approach to the beam line in mm, as AHDC::gtrack (the own fit's for status 0, the proton fit's otherwise)"},
+      {"name": "y", "type": "F", "info": "y of the point of closest approach to the beam line in mm"},
+      {"name": "z", "type": "F", "info": "z of the point of closest approach to the beam line in mm"},
+      {"name": "theta", "type": "F", "info": "polar angle in rad"},
+      {"name": "cost", "type": "F", "info": "final fit cost (-2 log likelihood) of the fit of the row for status 0, NaN for the rows not refitted"},
+      {"name": "n_hits", "type": "S", "info": "number of hits of the fit, recovered hits included"},
+      {"name": "ll_dedx", "type": "F", "info": "dE/dx log-likelihood of the hypothesis at p (per-hit left-truncated Landau model with saturated hits censored and the detection-count term): comparable between hypotheses of one track only; -Inf when the hypothesis cannot reach the last used hit (range-out); NaN when flag 8"},
+      {"name": "ll_tof", "type": "F", "info": "time-of-flight log-likelihood of the hypothesis at p (ATOF wedge time term switched on minus switched off, hypothesis flight time; wedge layer only); 0 with flag 2"},
+      {"name": "n_dedx", "type": "S", "info": "number of hits used in the dE/dx likelihood"}
+    ]
+  }, {
+    "name": "AHDC::gparticle",
+    "group": 23000,
+    "item": 35,
+    "info": "Default particle label of the species fit (ALERT gfitSpecies auto only): one row per AHDC::gtrack row, same order, in the layout and units of REC::Particle (momentum in GeV, vertex in cm, vz the lab z). The kinematics are those of the own fit of the chosen hypothesis (the proton fit for p, or when there is no label). The label is the default call among p, d and charge 2 (CCDB table gfit_species_rule); pid 1000020040 (He4) means charge 2, and t and He3 are never labelled.",
+    "entries": [
+      {"name": "trackid", "type": "S", "info": "track id, as AHDC::gtrack, AHDC::gspecies and AHDC::kftrack"},
+      {"name": "pid", "type": "I", "info": "PDG code of the chosen hypothesis: 2212 p, 1000010020 d, 1000020040 He4 (a charge-2 call); 0 when there is no label"},
+      {"name": "px", "type": "F", "info": "x component of the momentum (GeV) of the fit of the chosen hypothesis at the vertex"},
+      {"name": "py", "type": "F", "info": "y component of the momentum (GeV)"},
+      {"name": "pz", "type": "F", "info": "z component of the momentum (GeV)"},
+      {"name": "vx", "type": "F", "info": "x of the point of closest approach to the beam line of the chosen fit (cm), AHDC::gtrack x / 10, AHDC frame"},
+      {"name": "vy", "type": "F", "info": "y of the point of closest approach to the beam line (cm), AHDC::gtrack y / 10, AHDC frame"},
+      {"name": "vz", "type": "F", "info": "z of the point of closest approach to the beam line (cm): the lab z, as REC::Particle (AHDC::gtrack z / 10 less the solenoid z shift)"},
+      {"name": "vt", "type": "F", "info": "vertex time (ns): NaN, not computed"},
+      {"name": "charge", "type": "B", "info": "charge number of the chosen hypothesis (1 for p and d, 2 for the charge-2 call He4), 0 without a label"},
+      {"name": "beta", "type": "F", "info": "NaN: there is no measured beta"},
+      {"name": "chi2pid", "type": "F", "info": "signed sqrt(2 L) of the log-likelihood margin L of the chosen class over the nearest competing class (clamped to +-99); positive: the call is favoured; negative: the call was overridden (for example by the wedge veto of He4); NaN without a label. Larger positive values are more certain; the REC::Particle |chi2pid| < 3 style cut does not apply. The call combines the dE/dx and wedge time-of-flight likelihoods at each hypothesis' own fit; the trajectory fit cost is in AHDC::gspecies cost, not in the call"},
+      {"name": "status", "type": "S", "info": "decision bits: 1 no calibrated ATOF time (the time of flight is not in the call), 2 no dE/dx likelihood, 4 wedge hit (He4 vetoed), 8 the charge-2 test passed but the call was blocked (wedge hit or He4 not fitted), 16 a scaled (not calibrated) t or He3 hypothesis has the highest score, 32 charge-2 call with He3 at least as likely as He4 (the He3 response is scaled), 64 no label, 128 not fitted (gfitMinHits): Kalman-filter kinematics"}
+    ]
+  }, {
     "name": "AHDC::mc",
     "group": 23000,
     "item": 22,

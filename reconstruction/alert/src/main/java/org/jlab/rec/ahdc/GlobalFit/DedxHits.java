@@ -35,6 +35,9 @@ public final class DedxHits {
 	/** per track: status (0 ok, 1 fit failed, 2 propagation failed), used hits, mean ln Delta_p of the used hits. */
 	public int status, nUsed;
 	public double gm;
+	/** node count and vertex kinetic energy [MeV] of the last successful {@link #compute}; {@link #nodes()} is the matching node table. */
+	int nNodes;
+	double tVert;
 	/** per hit (index of the result's hit list): in the kept hits, path [mm], PCA arc length, grammage X [g/cm2], ln u, use flag. */
 	public final boolean[] kept, use;
 	public final double[] path, s, X, lnu;
@@ -73,6 +76,8 @@ public final class DedxHits {
 		final double[] a = ws.out;
 		final double p0 = a[C_P];
 		final double tv = (Math.sqrt(p0 * p0 + M * M) - M) * 1e3;
+		tVert = tv;
+		nNodes = nn;
 		final int[] layoff = geo.layoff;
 		for (int k = 0; k < nh; k++) {
 			if (r.hitKind[k] != 0 || r.hitRow[k] < 0) continue;
@@ -128,6 +133,9 @@ public final class DedxHits {
 		nUsed = n;
 		return status;
 	}
+
+	/** node table of the last {@link #compute} (flat [i * NC + c], valid rows [0, nNodes)), valid until the next compute. */
+	double[] nodes() { return ws.out; }
 
 	/** first segment i with nonzero length and a[i].s <= sp <= a[i+1].s, searched from segment i0 on; -1 if none */
 	static int seg(double[] a, int nn, double sp, int i0) {

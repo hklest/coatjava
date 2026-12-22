@@ -33,7 +33,7 @@ public class GFitSpeciesConfigTest {
         }
         assertTrue(e.readGfitConfig(Map.of("gfitSpecies", "off")::get));
         assertNull(e.getGfitSpecies());
-        for (String bad : new String[] {"auto", "alpha", "", "true"})
+        for (String bad : new String[] {"automatic", "alpha", "", "true"})
             assertFalse(bad, new ALERTEngine().readGfitConfig(Map.of("gfitSpecies", bad)::get));
     }
 

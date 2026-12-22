@@ -27,6 +27,11 @@ public final class CcdbConstants implements GFitConstants {
 	/** optional table of the key gfitSpecies: vertex prior per electron polar-angle bin, rows (0, 0, bin). */
 	public static final String VERTEX_PRIOR = "/calibration/alert/ahdc/gfit_vertex_prior";
 
+	/** optional tables of gfitSpecies auto: gains and ln c per half, floor and widths, response per hypothesis, decision rule. */
+	public static final String SPECIES_DEDX = "/calibration/alert/ahdc/gfit_species_dedx",
+		SPECIES_FLOOR = "/calibration/alert/ahdc/gfit_species_floor", SPECIES_RESPONSE = "/calibration/alert/ahdc/gfit_species_response",
+		SPECIES_RULE = "/calibration/alert/ahdc/gfit_species_rule";
+
 	/** tables of the ATOF time term; time_offsets is the official one of the ATOF engine, depth {@link #TIME_OFFSETS_DEPTH}. */
 	public static final String TIME_KEYS = "/calibration/alert/atof/gfit_time_keys", TIME_CHANNEL = "/calibration/alert/atof/gfit_time_channel",
 		TIME_WALK = "/calibration/alert/atof/gfit_time_walk", TIME_OFFSETS = "/calibration/alert/atof/time_offsets";
@@ -140,6 +145,50 @@ public final class CcdbConstants implements GFitConstants {
 			sg[b] = t.getDoubleValue("sigz", 0, 0, b);
 		}
 		return new VertexPrior(lo, hi, dz, sg);
+	}
+
+	/**
+	 * gfit_species_dedx rows (0, 0, h) (lnc_run, eta, lnG_norm, f0..f11) and gfit_species_floor row (0, 0, 0) (sig_inst, eps0, w_thr,
+	 * doca_median, a_thr0..7, a_off0..7); null when either table is absent for the run or lacks a row. Both are optional.
+	 */
+	public SpeciesDedxConstants speciesDedx(int run) {
+		IndexedTable d = source.table(run, SPECIES_DEDX), f = source.table(run, SPECIES_FLOOR);
+		if (d == null || f == null || !d.hasEntry(0, 0, 0) || !d.hasEntry(0, 0, 1) || !f.hasEntry(0, 0, 0)) return null;
+		double[] eta = new double[2], norm = new double[2], aThr = new double[SpeciesDedxConstants.NLAYER], aOff = new double[SpeciesDedxConstants.NLAYER];
+		double[][] f3 = new double[2][SpeciesDedxConstants.NF3];
+		for (int h = 0; h < 2; h++) {
+			eta[h] = d.getDoubleValue("eta", 0, 0, h);
+			norm[h] = d.getDoubleValue("lnG_norm", 0, 0, h);
+			for (int i = 0; i < SpeciesDedxConstants.NF3; i++) f3[h][i] = d.getDoubleValue("f" + i, 0, 0, h);
+		}
+		for (int i = 0; i < SpeciesDedxConstants.NLAYER; i++) {
+			aThr[i] = f.getDoubleValue("a_thr" + i, 0, 0, 0);
+			aOff[i] = f.getDoubleValue("a_off" + i, 0, 0, 0);
+		}
+		return new SpeciesDedxConstants(aOff, aThr, f.getDoubleValue("w_thr", 0, 0, 0), f.getDoubleValue("sig_inst", 0, 0, 0),
+			f.getDoubleValue("eps0", 0, 0, 0), d.getDoubleValue("lnc_run", 0, 0, 0), eta, norm, f3, f.getDoubleValue("doca_median", 0, 0, 0));
+	}
+
+	/** gfit_species_response rows (0, 0, k), k = Species.ordinal() (pid, a, b, s, L0, flag); null when the table or a row is absent. */
+	public SpeciesResponse[] speciesResponse(int run) {
+		IndexedTable t = source.table(run, SPECIES_RESPONSE);
+		if (t == null) return null;
+		Species[] sp = Species.values();
+		SpeciesResponse[] r = new SpeciesResponse[sp.length];
+		for (int k = 0; k < sp.length; k++) {
+			if (!t.hasEntry(0, 0, k) || t.getIntValue("pid", 0, 0, k) != sp[k].pid) return null;
+			r[k] = new SpeciesResponse(t.getDoubleValue("a", 0, 0, k), t.getDoubleValue("b", 0, 0, k), t.getDoubleValue("s", 0, 0, k),
+				t.getDoubleValue("L0", 0, 0, k), t.getIntValue("flag", 0, 0, k));
+		}
+		return r;
+	}
+
+	/** gfit_species_rule row (0, 0, 0) (t_zd, t_zp, t_dp, prune_dll); null when the table or the row is absent. The table is optional. */
+	public SpeciesRule speciesRule(int run) {
+		IndexedTable t = source.table(run, SPECIES_RULE);
+		if (t == null || !t.hasEntry(0, 0, 0)) return null;
+		return new SpeciesRule(t.getDoubleValue("t_zd", 0, 0, 0), t.getDoubleValue("t_zp", 0, 0, 0), t.getDoubleValue("t_dp", 0, 0, 0),
+			t.getDoubleValue("prune_dll", 0, 0, 0));
 	}
 
 	private static final String[] TIME_COLUMNS = {"off", "s1", "s2", "f2", "mlate", "slate", "flate", "fbg"};

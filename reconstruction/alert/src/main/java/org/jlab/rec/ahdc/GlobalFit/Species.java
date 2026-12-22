@@ -6,11 +6,11 @@ package org.jlab.rec.ahdc.GlobalFit;
  * proton fit bit for bit.
  */
 public enum Species {
-	P("p", 0.938272088, 1, Family.PSTAR),
-	D("d", 1.875612762, 1, Family.PSTAR),
-	T("t", 2.808921136, 1, Family.PSTAR),
-	HE3("He3", 2.808391586, 2, Family.ASTAR),
-	HE4("He4", 3.727379378, 2, Family.ASTAR);
+	P("p", 0.938272088, 1, Family.PSTAR, 2212),
+	D("d", 1.875612762, 1, Family.PSTAR, 1000010020),
+	T("t", 2.808921136, 1, Family.PSTAR, 1000010030),
+	HE3("He3", 2.808391586, 2, Family.ASTAR, 1000020030),
+	HE4("He4", 3.727379378, 2, Family.ASTAR, 1000020040);
 
 	/** stopping-table family: NIST PSTAR (protons, scaled for d and t) or ASTAR (alphas, scaled for He3). */
 	public enum Family { PSTAR, ASTAR }
@@ -25,7 +25,11 @@ public enum Species {
 	/** kinetic-energy scale onto the family's reference particle: its mass over {@link #mass}. */
 	public final double tsc;
 
-	Species(String label, double mass, int z, Family family) {
+	/** PDG code. */
+	public final int pid;
+
+	Species(String label, double mass, int z, Family family, int pid) {
+		this.pid = pid;
 		this.label = label;
 		this.mass = mass;
 		this.z = z;

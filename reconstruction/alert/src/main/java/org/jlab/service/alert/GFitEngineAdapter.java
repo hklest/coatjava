@@ -38,6 +38,13 @@ import org.jlab.rec.ahdc.GlobalFit.MaterialStack;
 import org.jlab.rec.ahdc.GlobalFit.Propagator;
 import org.jlab.rec.ahdc.GlobalFit.RecoveryPool;
 import org.jlab.rec.ahdc.GlobalFit.Species;
+import org.jlab.rec.ahdc.GlobalFit.SpeciesDedxConstants;
+import org.jlab.rec.ahdc.GlobalFit.SpeciesFit;
+import org.jlab.rec.ahdc.GlobalFit.SpeciesLikelihood;
+import org.jlab.rec.ahdc.GlobalFit.SpeciesResponse;
+import org.jlab.rec.ahdc.GlobalFit.SpeciesRule;
+import org.jlab.rec.ahdc.GlobalFit.SpeciesScores;
+import org.jlab.rec.ahdc.GlobalFit.SpeciesTimeOfFlight;
 import org.jlab.rec.ahdc.GlobalFit.StoppingTables;
 import org.jlab.rec.ahdc.GlobalFit.SwitchConstants;
 import org.jlab.rec.ahdc.GlobalFit.SwitchedFit;
@@ -78,6 +85,10 @@ import org.jlab.utils.groups.IndexedTable;
  * {@link AtofPositionTable#helium}. The optional gfit_vertex_prior table (also in {@link #NEW_TABLES}, read only then) shifts and
  * widens the z prior per electron polar-angle bin; without it the configured prior is kept, with one WARNING per run. The time
  * and dE/dx terms keep their proton model.
+ * <p>
+ * With gfitSpecies auto the fit is that of the forced proton. Each track is then scored, the surviving hypotheses are refitted and a
+ * default label is chosen ({@link SpeciesFit#run}); AHDC::gspecies and AHDC::gparticle are appended. The optional gfit_species_* and
+ * time tables are read; a failure there never changes AHDC::gtrack.
  */
 final class GFitEngineAdapter {
 
@@ -89,6 +100,8 @@ final class GFitEngineAdapter {
     static final int FLAG_NO_ELECTRON = 64, FLAG_HELIX_SEED = 128;
     /** gfitMinHits: AHDC::gtrack row of a track with fewer fit hits than the minimum, not fitted: status 5 with the Kalman-filter state, flag 4096. */
     static final int STATUS_KF_ONLY = 5, FLAG_KF_ONLY = 4096;
+    /** AHDC::gparticle status bit of such a track (no label; kinematics of the Kalman filter). */
+    static final int PID_KF_ONLY = 128;
     /** mean raw ATOF wedges per event below which the automatic regime selects the low-rate fit configuration. */
     static final double WEDGES_THRESH = 14.0;
     /** field grid: rho 0-120 mm, z_map -400-400 mm, 5 mm steps. */
@@ -102,6 +115,8 @@ final class GFitEngineAdapter {
     private final boolean recovery;
     /** no global fit for a track with fewer than minHits fit hits (YAML gfitMinHits), 0 = off. */
     private final int minHits;
+    /** gfitSpecies auto: the fit is the forced proton one, followed by the species fit and label of every track. */
+    private final boolean auto;
     private volatile RunContext ctx;
     /** runs already reported (missing table or failure), to log once per run. */
     private final Set<Integer> reported = Collections.synchronizedSet(new HashSet<>());
@@ -129,6 +144,14 @@ final class GFitEngineAdapter {
     /** as above with the forced hypothesis of every fit (YAML gfitSpecies), null for off (the proton fit). */
     GFitEngineAdapter(boolean recovery, boolean atofTimeHasStartSub, GFitConfig.Regime regime, int minHits, double wallUm,
             boolean time, boolean dedx, Species species) {
+        this(recovery, atofTimeHasStartSub, regime, minHits, wallUm, time, dedx, species, false);
+    }
+
+    /** as above; {@code auto} is gfitSpecies auto ({@code species} is then {@link Species#P}). */
+    GFitEngineAdapter(boolean recovery, boolean atofTimeHasStartSub, GFitConfig.Regime regime, int minHits, double wallUm,
+            boolean time, boolean dedx, Species species, boolean auto) {
+        if (auto && species != Species.P) throw new IllegalArgumentException("gfitSpecies auto needs the proton hypothesis");
+        this.auto = auto;
         this.regime = regime;
         this.minHits = minHits;
         GFitConfig c = config(atofTimeHasStartSub, regime).withSwitches(time, dedx);
@@ -152,12 +175,13 @@ final class GFitEngineAdapter {
     }
 
     /** the tables of the fit that are not in the official CCDB: the ATOF position parameters, the bar z recalibration, the ALERT beam offset
-     * the tables of the time and dE/dx terms and the vertex prior of gfitSpecies. */
+     * the tables of the time and dE/dx terms, the vertex prior of gfitSpecies and the species tables of gfitSpecies auto. */
     static final Set<String> NEW_TABLES = newTables();
 
     private static Set<String> newTables() {
         Set<String> s = new HashSet<>(CcdbConstants.switchTables(true, true));
-        s.addAll(List.of(CcdbConstants.ATOF_POSITION, CcdbConstants.ATOF_BAR_Z, CcdbConstants.BEAM_OFFSET, CcdbConstants.VERTEX_PRIOR));
+        s.addAll(List.of(CcdbConstants.ATOF_POSITION, CcdbConstants.ATOF_BAR_Z, CcdbConstants.BEAM_OFFSET, CcdbConstants.VERTEX_PRIOR,
+                CcdbConstants.SPECIES_DEDX, CcdbConstants.SPECIES_FLOOR, CcdbConstants.SPECIES_RESPONSE, CcdbConstants.SPECIES_RULE));
         return Set.copyOf(s);
     }
 
@@ -175,6 +199,7 @@ final class GFitEngineAdapter {
     Map<String, Integer> officialTables() {
         Map<String, Integer> m = new LinkedHashMap<>(requiredTables());
         m.keySet().removeAll(NEW_TABLES);
+        if (auto) m.put(CcdbConstants.TIME_OFFSETS, CcdbConstants.TIME_OFFSETS_DEPTH);      // official, for the species time of flight
         return m;
     }
 
@@ -190,6 +215,12 @@ final class GFitEngineAdapter {
 
         /** beam position (x, y) in mm. */
         double[] beam();
+
+        /**
+         * Species fit of the track just fitted into {@code s.r} (gfitSpecies auto): fills {@code out}; returns false when there is
+         * none (the default).
+         */
+        default boolean score(GFitTrack t, GFitEvent ev, Scratch s, SpeciesScores out) { return false; }
     }
 
     /** fitters, recovery and constants of one run; immutable. */
@@ -203,6 +234,10 @@ final class GFitEngineAdapter {
         final AtofPositionTable[] tableTime;
         final SwitchConstants.DedxConstants dx;
         final SwitchedFit[] sw;
+        /** species scoring of the run (gfitSpecies auto), null otherwise; set by the engine context after construction. */
+        SpeciesStage species;
+        /** fits of the hypotheses d, t, He3, He4 (index Species.ordinal(), null for p) for the refits, null without a decision rule. */
+        Fits[] refits;
         /** index 0 with the electron-vertex z prior, 1 without. */
         final GlobalTrackFitter[] fitter = new GlobalTrackFitter[2];
         final HitRecovery[] rec = new HitRecovery[2];
@@ -256,6 +291,38 @@ final class GFitEngineAdapter {
 
         @Override
         public double[] beam() { return new double[] {cfg.beamX(), cfg.beamY()}; }
+
+        @Override
+        public boolean score(GFitTrack t, GFitEvent ev, Scratch s, SpeciesScores out) {
+            if (species == null) return false;
+            if (s.spw == null || s.spwOwner != species.like || SpeciesLikelihood.capacity(s.spw) < s.cap) {
+                s.spw = species.like.workspace(s.cap);
+                s.spwOwner = species.like;
+            }
+            // s.r is the proton fit; its row and ATOF association were taken by fitTracks before this call
+            final double wedge = SpeciesFit.wedgePosterior(s.r, prop, s.ws, s.rec, s.assoc);
+            final SpeciesFit.Refit refit = species.rule == null || refits == null ? null
+                    : (h, o) -> {
+                        refits[h.ordinal()].fit(t, ev, s.zPrior, s.ws, o);
+                        return o.status == 0;
+                    };
+            SpeciesFit.run(species.like, s.spw, t, ev, s.r, ev.half, species.timeTab == null ? null : species.timeTab[ev.half], ev.aTimeSp,
+                    wedge, species.rule, refit, s.refitResult(), out);
+            return true;
+        }
+    }
+
+    /** the species scoring of one run: the likelihoods and, when the run has calibrated ATOF time, the time table per half and the channel constants. */
+    static final class SpeciesStage {
+        final SpeciesLikelihood like;
+        final AtofPositionTable[] timeTab;
+        final SwitchConstants.TimeChannels tc;
+        /** decision rule of the run (null: no gfit_species_rule table, no refits and no label). */
+        final SpeciesRule rule;
+
+        SpeciesStage(SpeciesLikelihood like, AtofPositionTable[] timeTab, SwitchConstants.TimeChannels tc, SpeciesRule rule) {
+            this.like = like; this.timeTab = timeTab; this.tc = tc; this.rule = rule;
+        }
     }
 
     static final class RunContext {
@@ -270,6 +337,8 @@ final class GFitEngineAdapter {
         final SwitchConstants.TimeChannels tc;
         /** vertex prior of the run (null with gfitSpecies off or without the table). */
         final VertexPrior prior;
+        /** species scoring of the run (null without gfitSpecies auto). */
+        SpeciesStage species;
         final AtomicLong autoEvents = new AtomicLong(), autoWedges = new AtomicLong();
 
         RunContext(int run, AlertDCDetector det, List<String> missing, Fits fits, Fits fitsLow, IndexedTable t0, IndexedTable t2d,
@@ -320,6 +389,7 @@ final class GFitEngineAdapter {
             IndexedTable t0 = null, t2d = null;
             SwitchConstants.TimeChannels tc = null;
             VertexPrior prior = null;
+            SpeciesStage stage = null;
             if (missing.isEmpty()) {
                 CcdbConstants consts = new CcdbConstants(src);
                 AtofPositionTable tab = consts.atofPosition(run);
@@ -340,6 +410,20 @@ final class GFitEngineAdapter {
                     if (cfg.speciesOn()) lowCfg = lowCfg.withSpecies(cfg.species());
                     fitsLow = new Fits(lowCfg.withSwitches(tabTime != null, dx != null), beam, prop, geo, tab, tabTime, dx, recovery);
                 }
+                if (auto) {
+                    try {
+                        stage = speciesStage(run, consts, field, beam, geo, tab);
+                        if (stage.rule != null) {
+                            fits.refits = speciesFits(fits, field, beam, geo, tab, time, consts, run);
+                            if (fitsLow != null) fitsLow.refits = speciesFits(fitsLow, field, beam, geo, tab, time, consts, run);
+                        }
+                    } catch (RuntimeException e) {      // the species rows are optional: a failure here must not stop AHDC::gtrack
+                        LOGGER.log(Level.SEVERE, "ALERT global fit, run " + run + ": species scoring disabled", e);
+                        stage = null;
+                    }
+                    fits.species = stage;
+                    if (fitsLow != null) fitsLow.species = stage;
+                }
                 if (cfg.speciesOn()) {
                     prior = consts.vertexPrior(run);
                     if (prior == null && reportedTerms.add("vertex prior " + run)) LOGGER.warning("ALERT global fit, run " + run
@@ -354,9 +438,57 @@ final class GFitEngineAdapter {
                         + String.join(", ", missing));
             }
             c = new RunContext(run, det, missing, fits, fitsLow, t0, t2d, WEDGES_THRESH, tc, prior);
+            c.species = stage;
             ctx = c;
             return c;
         }
+    }
+
+    /**
+     * The fits of the hypotheses d, t, He3 and He4 for the refits (index {@link Species#ordinal()}, null at p): each is the fit a forced
+     * gfitSpecies of that hypothesis makes, with the configuration, recovery, time and dE/dx constants of the proton fit {@code p}, a
+     * propagator of the hypothesis and, for charge 2, the helium ATOF table.
+     */
+    private Fits[] speciesFits(Fits p, FieldGrid field, double[] beam, CellGeometry geo, AtofPositionTable tab, TimeTerm time,
+            CcdbConstants consts, int run) {
+        Fits[] f = new Fits[Species.values().length];
+        for (Species h : Species.values()) {
+            if (h == Species.P) continue;
+            GFitConfig hc = p.cfg.withSpecies(h);
+            Propagator prop = new Propagator(field, MaterialStack.standard(hc.wallUm()), h, beam[0], beam[1]);
+            AtofPositionTable t = h.z >= 2 ? tab.helium() : tab;
+            AtofPositionTable[] tt = time == null ? null
+                    : new AtofPositionTable[] {t.withTime(consts.timeKeys(run, 0)), t.withTime(consts.timeKeys(run, 1))};
+            f[h.ordinal()] = new Fits(hc, beam, prop, geo, t, tt, p.dx, recovery);
+        }
+        return f;
+    }
+
+    /**
+     * Species scoring of the run: the dE/dx constants and responses when the run has them, the time table of each half with the channel
+     * constants when the run has all the time tables (with or without gfitTime; the attach is made with the proton table and
+     * propagator), and the decision rule. What is missing is named in one WARNING.
+     */
+    private SpeciesStage speciesStage(int run, CcdbConstants consts, FieldGrid field, double[] beam, CellGeometry geo, AtofPositionTable tab) {
+        SpeciesDedxConstants dxc = consts.speciesDedx(run);
+        SpeciesResponse[] resp = dxc == null ? null : consts.speciesResponse(run);
+        List<String> noTime = consts.missingTimeTables(run);
+        AtofPositionTable[] tt = null;
+        SwitchConstants.TimeChannels tcs = null;
+        if (noTime.isEmpty()) {
+            tt = new AtofPositionTable[] {tab.withTime(consts.timeKeys(run, 0)), tab.withTime(consts.timeKeys(run, 1))};
+            tcs = consts.timeChannels(run);
+        }
+        SpeciesRule rule = consts.speciesRule(run);
+        Propagator[] props = SpeciesTimeOfFlight.propagators(field, MaterialStack.standard(cfg.wallUm()), beam[0], beam[1]);
+        SpeciesLikelihood like = new SpeciesLikelihood(dxc, resp, props, geo, GFitConfig.stockDefault());
+        List<String> off = new ArrayList<>();
+        if (!like.hasDedx()) off.add("no species dE/dx constants (gfit_species_dedx, gfit_species_floor, gfit_species_response): ll_dedx is NaN");
+        if (!noTime.isEmpty()) off.add("no ATOF time constants (" + String.join(", ", noTime) + "): ll_tof is 0");
+        if (rule == null) off.add("no " + CcdbConstants.SPECIES_RULE + " table: no hypothesis is refitted and no label is made (AHDC::gparticle pid 0)");
+        if (!off.isEmpty() && reportedTerms.add("species " + run))
+            LOGGER.warning("ALERT gfitSpecies auto, run " + run + ": " + String.join("; ", off));
+        return new SpeciesStage(like, tt, tcs, rule);
     }
 
     /** time table per half and channel constants of one run. */
@@ -458,6 +590,7 @@ final class GFitEngineAdapter {
         RunContext c = context(run, det, src);
         if (!c.missing.isEmpty()) return;
         Row[] rows = new Row[tracks.size()];
+        SpeciesScores[] scores = auto ? new SpeciesScores[tracks.size()] : null;
         if (!tracks.isEmpty()) {
             Fits activeFits = c.selectFits(event);
             GFitConfig activeCfg = activeFits.cfg;
@@ -468,10 +601,25 @@ final class GFitEngineAdapter {
             ev.atofTimeHasStartSub = activeCfg.atofTimeHasStartSub() && !mc;
             if (el != null && c.prior != null) c.prior.apply(ev, ze, electronThetaDeg(el));
             if (AlertTier1.on()) ev.aEnergy = atofEnergy(event);
-            if (activeCfg.timeOn() || activeCfg.dedxOn()) ev.half = half(eventNumber(event));
+            if (activeCfg.timeOn() || activeCfg.dedxOn() || auto) ev.half = half(eventNumber(event));
             if (activeCfg.timeOn()) {
                 if (ev.aEnergy == null) ev.aEnergy = atofEnergy(event);
                 AtofTimeCorrection.correct(ev, c.tc, run);
+            }
+            if (c.species != null && c.species.tc != null) {
+                double[] e0 = ev.aEnergy, t0s = ev.aTime;
+                try {
+                    if (e0 == null) ev.aEnergy = atofEnergy(event);
+                    ev.aTime = null;
+                    AtofTimeCorrection.correct(ev, c.species.tc, run);
+                    ev.aTimeSp = ev.aTime;
+                } catch (RuntimeException e) {
+                    LOGGER.log(Level.FINE, "ALERT species time correction failed", e);
+                    ev.aTimeSp = null;
+                } finally {
+                    ev.aEnergy = e0;
+                    ev.aTime = t0s;
+                }
             }
             GFitTrack[] in = new GFitTrack[tracks.size()];
             int[] flags = new int[tracks.size()];
@@ -483,18 +631,123 @@ final class GFitEngineAdapter {
                 double[] seed = seed(kfBank, kr, trackBank, t.get_trackId());
                 flags[k] = (seed[4] != 0 ? FLAG_HELIX_SEED : 0) | (el == null ? FLAG_NO_ELECTRON : 0);
                 in[k] = track(t.get_trackId(), t.getHits(), ev, activeFits.geo, activeCfg, seed, inTrack);
-                if (activeCfg.dedxOn()) dedxInputs(in[k], ev);
+                if (activeCfg.dedxOn() || auto) dedxInputs(in[k], ev);
                 if (kfOnly != null && in[k].nHits() < minHits) {
                     kfOnly[k] = true;
                     rows[k] = Row.kalman(t.get_trackId(), kfBank, kr, flags[k], in[k].nHits(), activeFits.beam());
                 }
             }
             if (recovery) pool(ev, inTrack, activeCfg, c.t0, c.t2d);
-            fitTracks(activeFits, in, flags, ev, el != null, scratch.get(), rows, kfOnly);
+            fitTracks(activeFits, in, flags, ev, el != null, scratch.get(), rows, scores, kfOnly);
         }
         DataBank bank = event.createBank("AHDC::gtrack", rows.length);
         for (int k = 0; k < rows.length; k++) rows[k].write(bank, k);
         event.appendBank(bank);
+        if (scores != null) {
+            DataBank sb = event.createBank("AHDC::gspecies", SpeciesScores.NS * rows.length);
+            double[] beam = c.fits.beam();
+            for (int k = 0; k < rows.length; k++) writeSpecies(sb, k, rows[k], scores[k], beam);
+            event.appendBank(sb);
+            DataBank pb = event.createBank("AHDC::gparticle", rows.length);
+            double zShiftCm = mc ? 0.0 : -vzShiftMm / 10.0;
+            for (int k = 0; k < rows.length; k++) writeParticle(pb, k, rows[k], scores[k], beam, zShiftCm);
+            event.appendBank(pb);
+        }
+    }
+
+    /**
+     * Kinematics of hypothesis {@code i} of a scored track as AHDC::gspecies carries them: {p, px, py, pz [MeV], x, y, z [mm],
+     * theta}. The p row is the AHDC::gtrack row; a FITTED row its own fit (state u as {@link Row#of}, with the beam); a PRUNED or VETOED row the
+     * momentum of the same rigidity along the direction and from the vertex of the proton fit; a FAILED row NaN.
+     */
+    static double[] kinematics(Row g, SpeciesScores sc, int i, double[] beam) {
+        double[] k = new double[8];
+        int st = sc.status[i];
+        if (st == SpeciesScores.FAILED) {
+            Arrays.fill(k, Double.NaN);
+        } else if (i == Species.P.ordinal()) {
+            k[0] = g.p; k[1] = g.px; k[2] = g.py; k[3] = g.pz; k[4] = g.x; k[5] = g.y; k[6] = g.z; k[7] = g.theta;
+        } else if (st == SpeciesScores.FITTED) {
+            double[] u = sc.u[i];
+            double ph = u[1], th = u[4], pm = 1000.0 * Math.exp(u[2]);
+            k[0] = pm;
+            k[1] = pm * Math.sin(th) * Math.cos(ph); k[2] = pm * Math.sin(th) * Math.sin(ph); k[3] = pm * Math.cos(th);
+            k[4] = beam[0] - u[0] * Math.sin(ph); k[5] = beam[1] + u[0] * Math.cos(ph); k[6] = u[3]; k[7] = th;
+        } else {
+            double p = 1000.0 * sc.pv[i], sth = Math.sin(g.theta);
+            k[0] = p; k[1] = p * sth * Math.cos(g.phi0); k[2] = p * sth * Math.sin(g.phi0); k[3] = p * Math.cos(g.theta);
+            k[4] = g.x; k[5] = g.y; k[6] = g.z; k[7] = g.theta;
+        }
+        return k;
+    }
+
+    /**
+     * The five AHDC::gspecies rows of a track (rows 5k .. 5k+4, hypotheses in {@link Species} order): status and flags as
+     * {@link SpeciesScores}; the p row equals AHDC::gtrack; FITTED rows hold their own fit (kinematics, cost, n_hits) and its likelihoods, PRUNED and VETOED rows the proton-fit values (the
+     * vertex momentum of the same rigidity along the proton-fit direction); FAILED rows NaN kinematics, ll_dedx NaN, ll_tof 0, n_dedx 0. A track
+     * whose fit failed or that was not scored gets status 3 on every row.
+     */
+    static void writeSpecies(DataBank b, int k, Row g, SpeciesScores sc, double[] beam) {
+        boolean ok = sc != null && sc.ok && g.status == 0;
+        for (Species h : Species.values()) {
+            int i = h.ordinal(), r = SpeciesScores.NS * k + i;
+            boolean fitted = ok && sc.status[i] == SpeciesScores.FITTED, failed = !ok || sc.status[i] == SpeciesScores.FAILED;
+            double[] kin = ok ? kinematics(g, sc, i, beam) : null;
+            b.setShort("trackid", r, (short) g.trackid);
+            b.setInt("pid", r, h.pid);
+            b.setByte("status", r, (byte) (ok ? sc.status[i] : SpeciesScores.FAILED));
+            b.setByte("flags", r, (byte) (ok ? sc.flags[i] : 0));
+            b.setFloat("p", r, (float) (ok ? kin[0] : Double.NaN));
+            b.setFloat("px", r, (float) (ok ? kin[1] : Double.NaN));
+            b.setFloat("py", r, (float) (ok ? kin[2] : Double.NaN));
+            b.setFloat("pz", r, (float) (ok ? kin[3] : Double.NaN));
+            b.setFloat("x", r, (float) (ok ? kin[4] : Double.NaN));
+            b.setFloat("y", r, (float) (ok ? kin[5] : Double.NaN));
+            b.setFloat("z", r, (float) (ok ? kin[6] : Double.NaN));
+            b.setFloat("theta", r, (float) (ok ? kin[7] : Double.NaN));
+            b.setFloat("cost", r, (float) (fitted ? sc.cost[i] : Double.NaN));
+            b.setShort("n_hits", r, (short) (fitted ? sc.nHits[i] : ok && !failed ? g.nHits : 0));
+            b.setFloat("ll_dedx", r, (float) (failed ? Double.NaN : sc.llDedx[i]));
+            b.setFloat("ll_tof", r, (float) (failed ? 0.0 : sc.llTof[i]));
+            b.setShort("n_dedx", r, (short) (failed ? 0 : sc.nDedx[i]));
+        }
+    }
+
+    private static final String[] PXYZ = {"px", "py", "pz"}, VXYZ = {"vx", "vy", "vz"};
+
+    /**
+     * The AHDC::gparticle row of track k, in the layout and units of REC::Particle: the chosen hypothesis' own fit (momentum
+     * GeV, vertex cm, vz the lab z: the AHDC frame z less {@code zShiftCm}), pid and charge of that hypothesis, vt and beta NaN, chi2pid the signed margin of the
+     * decision, status the pidStatus bits. Without a label (pid 0, charge 0, status bit 64) the kinematics are those of the proton fit; a track
+     * whose fit failed has NaN kinematics and status 64; a track kept out of the fit by gfitMinHits has the Kalman-filter kinematics, pid 0 and
+     * status 64 | 128.
+     */
+    static void writeParticle(DataBank b, int k, Row g, SpeciesScores sc, double[] beam, double zShiftCm) {
+        double[] kin = null;
+        int pid = 0, charge = 0, status = SpeciesScores.PID_NO_LABEL;
+        double chi2 = Double.NaN;
+        if (g.status == STATUS_KF_ONLY) {
+            status |= PID_KF_ONLY;
+            kin = new double[] {g.p, g.px, g.py, g.pz, g.x, g.y, g.z, g.theta};
+        } else if (sc != null && sc.ok && g.status == 0) {
+            status = sc.pidStatus;
+            int c = sc.chosen;
+            if (c >= 0) {
+                pid = Species.values()[c].pid;
+                charge = (int) Species.values()[c].z;
+                chi2 = sc.chi2pid;
+            }
+            kin = kinematics(g, sc, c >= 0 ? c : Species.P.ordinal(), beam);
+        }
+        b.setShort("trackid", k, (short) g.trackid);
+        b.setInt("pid", k, pid);
+        for (int j = 0; j < 3; j++) b.setFloat(PXYZ[j], k, (float) (kin == null ? Double.NaN : kin[1 + j] / 1000.0));
+        for (int j = 0; j < 3; j++) b.setFloat(VXYZ[j], k, (float) (kin == null ? Double.NaN : kin[4 + j] / 10.0 - (j == 2 ? zShiftCm : 0.0)));
+        b.setFloat("vt", k, Float.NaN);
+        b.setByte("charge", k, (byte) charge);
+        b.setFloat("beta", k, Float.NaN);
+        b.setFloat("chi2pid", k, (float) chi2);
+        b.setShort("status", k, (short) status);
     }
 
     /** ATOF::hits energy per row, in the row order of {@link #event}. */
@@ -711,6 +964,22 @@ final class GFitEngineAdapter {
         GFitWorkspace ws;
         GFitResult r;
         final double[] rec = new double[20], assoc = new double[4];
+        /** species scoring workspace of this thread and the scoring object it belongs to. */
+        SpeciesLikelihood.Workspace spw;
+        SpeciesLikelihood spwOwner;
+        /** whether the fit just made used the electron-vertex z prior (the refits use the same), and the scratch result of the refits. */
+        boolean zPrior;
+        private GFitResult r2;
+        private int r2Cap = -1;
+
+        /** the refit scratch result, cleared by the caller, with the capacity of {@link #r}. */
+        GFitResult refitResult() {
+            if (r2 == null || r2Cap != cap) {
+                r2 = new GFitResult(cap);
+                r2Cap = cap;
+            }
+            return r2;
+        }
 
         /** room for maxHits hits plus the rows recovery can add (two rounds of at most one per layer). */
         void ensure(int maxHits) {
@@ -733,6 +1002,15 @@ final class GFitEngineAdapter {
     /** as above; tracks with {@code skip[k]} (gfitMinHits) are not fitted: rows[k] is left as the caller set it. */
     static void fitTracks(TrackFit fit, GFitTrack[] tracks, int[] flags, GFitEvent ev, boolean zPrior, Scratch s, Row[] rows,
             boolean[] skip) {
+        fitTracks(fit, tracks, flags, ev, zPrior, s, rows, null, skip);
+    }
+
+    /**
+     * as above; with {@code scores} not null also the species fit of each fitted track into scores[k] (null where there is none,
+     * including skipped tracks).
+     */
+    static void fitTracks(TrackFit fit, GFitTrack[] tracks, int[] flags, GFitEvent ev, boolean zPrior, Scratch s, Row[] rows,
+            SpeciesScores[] scores, boolean[] skip) {
         int maxHits = 0;
         for (GFitTrack t : tracks) maxHits = Math.max(maxHits, t.nHits());
         s.ensure(maxHits);
@@ -745,6 +1023,16 @@ final class GFitEngineAdapter {
                 s.r.clear();
                 int added = fit.fit(t, ev, zPrior, s.ws, s.r);
                 rows[k] = Row.of(t.trackid, s.r, flags[k], added, fit.atof(s.r, ev, s), fit.beam());
+                if (scores != null) {
+                    SpeciesScores sc = new SpeciesScores();
+                    s.zPrior = zPrior;
+                    try {
+                        scores[k] = fit.score(t, ev, s, sc) ? sc : null;
+                    } catch (RuntimeException e) {      // a scoring failure leaves the fit row alone: the species rows of the track are status 3
+                        LOGGER.log(Level.FINE, "ALERT species scoring failed for track " + t.trackid, e);
+                        scores[k] = null;
+                    }
+                }
             } catch (RuntimeException e) {
                 LOGGER.log(Level.FINE, "ALERT global fit failed for track " + t.trackid, e);
                 GFitResult bad = s.r;

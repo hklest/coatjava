@@ -23,6 +23,8 @@ public final class GFitEvent {
 	public double[] aEnergy;
 	/** corrected ATOF time per row ({@link AtofTimeCorrection}); null unless the time term is on. */
 	public double[] aTime;
+	/** corrected ATOF time per row for the species time of flight (gfitSpecies auto), null without calibrated time. */
+	public double[] aTimeSp;
 	public int[] sector, layer, comp;
 
 	/** global wire index of every AHDC row of the event, in row order. */
