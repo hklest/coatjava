@@ -14,9 +14,8 @@ public final class GFitTrack {
 	public final double seedPhi, seedP, seedTheta, seedZ;
 	/** per hit AHDC::adc ADC and pedestal (index like hg), set by the caller only when the dE/dx switch is on; null otherwise. */
 	public double[] hAdc, hPed;
-	/** optional per-hit waveform type and baseline-subtracted pedestal delta (null when unavailable), read by the outlier pruning and the quality gate. */
+	/** optional per-hit waveform type (null when unavailable), read by the outlier pruning. */
 	public int[] hwft;
-	public double[] hdped;
 
 	public GFitTrack(int trackid, int[] hg, double[] hm, double[] hsig, double[] hh, int[] hism, int[] hcls, int[] hrow,
 			double seedPhi, double seedP, double seedTheta, double seedZ) {

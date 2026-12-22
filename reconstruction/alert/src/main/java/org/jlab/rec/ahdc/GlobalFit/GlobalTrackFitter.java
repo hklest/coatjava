@@ -48,7 +48,7 @@ public final class GlobalTrackFitter {
 		if (cfg.species() != prop.species())
 			throw new IllegalArgumentException("species of configuration " + cfg.species() + " and propagator " + prop.species() + " differ");
 		this.lm = new LevMar(cost, cfg);
-		bzHelix = cfg.bzHelix(); beamX = cfg.beamX(); beamY = cfg.beamY(); sigZ = cfg.sigZ(); tolCost = cfg.tolCost();
+		bzHelix = cfg.bz(); beamX = cfg.beamX(); beamY = cfg.beamY(); sigZ = cfg.sigZ(); tolCost = cfg.tolCost();
 		zOn = cfg.zOn(); atofOn = cfg.atofOn();
 		maxit = cfg.maxit(); b0Pscale = cfg.b0Pscale();
 		startLadder = cfg.speciesOn();
@@ -117,15 +117,13 @@ public final class GlobalTrackFitter {
 		core(t, ev, ws, out, START_MODE, N_FLIP);
 	}
 
-	/** Tag-blind iterative residual/waveform/dped pruning. Returns {@code cur} unchanged when no hit is dropped. */
+	/** Tag-blind iterative residual/waveform pruning. Returns {@code cur} unchanged when no hit is dropped. */
 	public static GFitTrack pruneOutliers(GFitTrack cur, GFitResult prev, GFitConfig cfg) {
 		double pullCut = cfg.irlsPullCut();
 		int nDropMax = cfg.irlsNDrop(), minKeep = cfg.irlsMinKeep();
 		int nh = cur.nHits();
 		if (!(pullCut > 0.0) || nDropMax <= 0 || prev.status != 0 || nh <= minKeep) return cur;
 		double wft2Cut = cfg.irlsWft2PullCut();
-		boolean dpedOn = cfg.irlsDpedOn() && cur.hdped != null;
-		double dpMin = cfg.irlsDpedMin(), dpMax = cfg.irlsDpedMax();
 
 		double[] scores = new double[nh];
 		boolean[] bad = new boolean[nh];
@@ -147,10 +145,6 @@ public final class GlobalTrackFitter {
 			if (wft2Cut > 0.0 && cur.hwft != null && cur.hwft[i] == 2 && pl > wft2Cut) {
 				isBad = true;
 				sc += 1.0;
-			}
-			if (dpedOn && finite(cur.hdped[i]) && (cur.hdped[i] < dpMin || cur.hdped[i] > dpMax) && pl > 1.2) {
-				isBad = true;
-				sc += 1.5;
 			}
 			if (isBad) {
 				bad[i] = true;
@@ -182,7 +176,6 @@ public final class GlobalTrackFitter {
 		double[] hadc = cur.hAdc != null ? new double[kept] : null;
 		double[] hped = cur.hPed != null ? new double[kept] : null;
 		int[] hwft = cur.hwft != null ? new int[kept] : null;
-		double[] hdped = cur.hdped != null ? new double[kept] : null;
 		int q = 0;
 		for (int i = 0; i < nh; i++) {
 			if (!keep[i]) continue;
@@ -191,11 +184,10 @@ public final class GlobalTrackFitter {
 			if (hadc != null) hadc[q] = cur.hAdc[i];
 			if (hped != null) hped[q] = cur.hPed[i];
 			if (hwft != null) hwft[q] = cur.hwft[i];
-			if (hdped != null) hdped[q] = cur.hdped[i];
 			q++;
 		}
 		GFitTrack outTrack = new GFitTrack(cur.trackid, hg, hm, hsig, hh, hism, hcls, hrow, cur.seedPhi, cur.seedP, cur.seedTheta, cur.seedZ);
-		outTrack.hAdc = hadc; outTrack.hPed = hped; outTrack.hwft = hwft; outTrack.hdped = hdped;
+		outTrack.hAdc = hadc; outTrack.hPed = hped; outTrack.hwft = hwft;
 		return outTrack;
 	}
 
@@ -209,8 +201,6 @@ public final class GlobalTrackFitter {
 		}
 		double cPull = cfg.cleanPullCut() > 0.0 ? cfg.cleanPullCut() : 2.3;
 		double cRes = cfg.cleanResMax() > 0.0 ? cfg.cleanResMax() : 1.35;
-		boolean dpedCheck = cfg.irlsDpedOn() && t.hdped != null;
-		double dpMin = cfg.cleanDpedMin(), dpMax = cfg.cleanDpedMax();
 		int cntClean = 0, nUsed = 0;
 		double sumSq = 0.0;
 		for (int i = 0; i < t.nHits(); i++) {
@@ -228,7 +218,6 @@ public final class GlobalTrackFitter {
 			sumSq += pl * pl;
 			nUsed++;
 			boolean ok = pl <= cPull && ares <= cRes;
-			if (dpedCheck && finite(t.hdped[i]) && (t.hdped[i] < dpMin || t.hdped[i] > dpMax)) ok = false;
 			if (ok) cntClean++;
 		}
 		res.nCleanHits = cntClean;

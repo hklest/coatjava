@@ -40,7 +40,6 @@ public class GFitSpeciesTest {
 	@Test
 	public void protonHypothesisKeepsTheFieldConstants() {
 		assertEquals(CFG.bz(), CFG.withSpecies(Species.P).bz(), 0.0);
-		assertEquals(CFG.bzHelix(), CFG.withSpecies(Species.P).bzHelix(), 0.0);
 	}
 
 	/** kinetic energy [MeV] lost up to r = 70 mm at rigidity 0.4 GeV. */
@@ -65,7 +64,8 @@ public class GFitSpeciesTest {
 	public void configuration() {
 		GFitConfig a = CFG.withSpecies(Species.HE4);
 		assertEquals(2.0 * CFG.bz(), a.bz(), 0.0);
-		assertEquals(CFG.bzHelix(), a.withSpecies(Species.D).bzHelix(), 0.0);
+		assertEquals(CFG.bz(), a.withSpecies(Species.D).bz(), 0.0);
+		assertEquals(2.0 * -4.9, a.withBz(-4.9).bz(), 0.0);
 		assertTrue(a.speciesOn() && !CFG.speciesOn());
 		assertEquals(MaterialStack.WALL_UM, CFG.wallUm(), 0.0);
 		assertEquals(MaterialStack.WALL_UM_SPECIES, a.wallUm(), 0.0);

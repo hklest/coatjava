@@ -39,8 +39,8 @@ public class GFitSpeciesAutoTest {
         assertTrue(e.readGfitConfig(Map.of("gfitSpecies", "p")::get));
         assertFalse(e.isGfitSpeciesAuto());
 
-        GFitEngineAdapter auto = new GFitEngineAdapter(true, true, GFitConfig.Regime.HIGH, 0, Double.NaN, false, false, Species.P, true);
-        GFitEngineAdapter p = new GFitEngineAdapter(true, true, GFitConfig.Regime.HIGH, 0, Double.NaN, false, false, Species.P);
+        GFitEngineAdapter auto = new GFitEngineAdapter(true, GFitConfig.Regime.HIGH, 0, Double.NaN, false, false, Species.P, true);
+        GFitEngineAdapter p = new GFitEngineAdapter(true, GFitConfig.Regime.HIGH, 0, Double.NaN, false, false, Species.P);
         assertSame(Species.P, auto.fitConfig().species());
         assertEquals(MaterialStack.WALL_UM_SPECIES, auto.fitConfig().wallUm(), 0.0);
         assertTrue(auto.officialTables().containsKey(CcdbConstants.TIME_OFFSETS));
