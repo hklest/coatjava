@@ -92,6 +92,8 @@ class GFitEngineAdapter {
     private final boolean recovery;
     /** no global fit for a track with fewer than minHits fit hits (YAML gfitMinHits), 0 = off. */
     private final int minHits;
+    /** charge number of the AHDC::kftrack momentum (YAML kfSpecies). */
+    int kfCharge = 1;
     private volatile RunContext ctx;
     /** runs already reported (missing table or failure), to log once per run. */
     private final Set<Integer> reported = Collections.synchronizedSet(new HashSet<>());
@@ -375,7 +377,7 @@ class GFitEngineAdapter {
             for (int k = 0; k < tracks.size(); k++) {
                 Track t = tracks.get(k);
                 int kr = kfRow(kfBank, t.get_trackId());    // RecoBankWriter drops invalid kftrack rows, so match by trackid
-                double[] seed = seed(kfBank, kr, trackBank, t.get_trackId());
+                double[] seed = seed(kfBank, kr, trackBank, t.get_trackId(), kfCharge);
                 flags[k] = (seed[4] != 0 ? FLAG_HELIX_SEED : 0) | (el == null ? FLAG_NO_ELECTRON : 0) | (c.atofTerm ? 0 : FLAG_NO_ATOF_TERM);
                 in[k] = track(t.get_trackId(), t.getHits(), ev, activeFits.geo, activeCfg, seed, inTrack);
                 if (kfOnly != null && in[k].nHits() < minHits) {
@@ -489,6 +491,13 @@ class GFitEngineAdapter {
             }
         }
         return new double[] {s[0], s[1], s[2], s[3], 0};
+    }
+
+    /** As above, with the AHDC::kftrack momentum divided by its charge number: the global fit is a proton fit, p over charge. */
+    static double[] seed(DataBank kf, int k, DataBank helix, int trackid, int kfCharge) {
+        double[] s = seed(kf, k, helix, trackid);
+        if (s[4] == 0) s[1] /= kfCharge;
+        return s;
     }
 
     /** Row of trackid in AHDC::kftrack, -1 when the bank is absent or the track has no (valid) row. */

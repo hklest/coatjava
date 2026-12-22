@@ -43,6 +43,10 @@ public class RungeKutta4 {
 		this.yTemp = new double[numberOfVariables];
 	}
 
+	PDGParticle getParticle() {
+		return this.particle;
+	}
+
 	public void doOneStep(Stepper stepper) {
 
 		this.stepper = stepper;

@@ -35,6 +35,9 @@ public class KFitter {
     // masses/energies in MeV
 	private final double     electron_mass_c2 = PhysicsConstants.massElectron() * 1000;
 	private final double     proton_mass_c2   = PhysicsConstants.massProton() * 1000;
+	// mass and charge number of the hypothesis of the propagator
+	private final double     hypo_mass_c2;
+	private final int        hypo_z;
 
 	public KFitter(final RealVector initialStateEstimate, final RealMatrix initialErrorCovariance, final Propagator propagator, final HashMap<String, Material> materialHashMap) {
 		this.stateEstimation = initialStateEstimate.copy();
@@ -42,6 +45,10 @@ public class KFitter {
 		this.stepper         = new Stepper(initialStateEstimate.toArray());
 		this.propagator      = propagator;
 		this.materialHashMap = materialHashMap;
+		org.jlab.clas.pdg.PDGParticle part = propagator.getParticle();
+		boolean nonProton = part != null && part.pid() != 2212;
+		this.hypo_mass_c2 = nonProton ? part.mass() * 1000 : proton_mass_c2;
+		this.hypo_z       = nonProton ? Math.abs(part.charge()) : 1;
 	}
 
 	public void predict(KFHit hit, boolean direction) throws Exception {
@@ -74,7 +81,7 @@ public class KFitter {
 		if (stepper.material == null) {
 			throw new IllegalStateException("null material in predict");
 		}
-		double mass          = proton_mass_c2;
+		double mass          = hypo_mass_c2;
 		double kineticEnergy = Math.sqrt(mass * mass + p * p) - mass;
 
 		double ratio = electron_mass_c2 / mass;
@@ -234,6 +241,7 @@ public class KFitter {
 		double x = stepper.sumRadLenFrac;
 		double beta = p / E;
 		double theta0 = (13.6 / (beta * p)) * Math.sqrt(x) * (1.0 + 0.038 * Math.log(x / (beta * beta)));
+		if (hypo_z != 1) theta0 = highlandZ(p, beta, x);
 		if (!Double.isFinite(theta0) || theta0 <= 0.0) return;
 		double t2 = theta0 * theta0;
 		double sign = direction ? 1.0 : -1.0;
@@ -247,6 +255,12 @@ public class KFitter {
 				processNoise.addToEntry(i + 3, j + 3, p * p * t2 * proj);
 			}
 		}
+	}
+
+	/** Highland angle of a particle of charge number above 1. */
+	private double highlandZ(double p, double beta, double x) {
+		double z = hypo_z;
+		return (13.6 / (beta * p)) * z * Math.sqrt(x) * (1.0 + 0.038 * Math.log(x * z * z / (beta * beta)));
 	}
 
 	/**

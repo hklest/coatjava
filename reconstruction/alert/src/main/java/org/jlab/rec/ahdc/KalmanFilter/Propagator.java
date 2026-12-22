@@ -22,6 +22,10 @@ public class Propagator {
 	public Propagator(RungeKutta4 rungeKutta4) {
 		this.RK4 = rungeKutta4;
 	}
+
+	org.jlab.clas.pdg.PDGParticle getParticle() {
+		return this.RK4.getParticle();
+	}
     
     // Propagate the stepper toward the next hit
 	void propagate(Stepper stepper, KFHit hit, HashMap<String, Material> materialHashMap) {

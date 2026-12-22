@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.Iterator;
 
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 
@@ -57,6 +58,7 @@ import org.jlab.rec.alert.Track.AtofHitStub;
 import org.jlab.rec.alert.Track.Track;
 import org.jlab.rec.alert.Track.TrackCandidate;
 import org.apache.commons.math3.linear.Array2DRowRealMatrix;
+import org.apache.commons.math3.linear.MatrixUtils;
 import org.apache.commons.math3.linear.RealMatrix;
 import org.jlab.clas.pdg.PDGDatabase;
 import org.jlab.clas.pdg.PDGParticle;
@@ -94,6 +96,7 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  *       # gfitMinHits: "5"     # optional: fit only tracks with at least this many fit hits (only with gfit); absent = all tracks
  *       # gfitWallUm: "55"     # optional: target wall [um] of the fit, a number in [0, 1000); absent = the default wall
  *       useBeamOffsetTable: "false"   # add the ALERT beam offset of CCDB to the beam position in data (only with hcTier1 or gfit)
+ *       kfSpecies: "p"         # particle hypothesis of every track in the second Kalman-filter pass: p | d | t | he3 | he4
  * }</pre>
  *
  * The switches {@code gfit}, {@code gfitRecovery} and {@code useBeamOffsetTable} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
@@ -111,6 +114,13 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  * events with tracks of the run processed so far, so the choice depends on the processing order. With the
  * key off it is the stock fit. The fit is for protons only, with the energy loss of a hydrogen gas target. With {@code useStatusTable: "true"}
  * in the global section, the recovery also leaves out the AHDC channels that the status table masks.
+ *
+ * {@code kfSpecies} (case-insensitive; any other value stops the engine) forces one hypothesis on every track in the second
+ * Kalman-filter pass, whatever the particle is; the first pass is always a proton fit. With a value other than "p" the second pass
+ * starts from the first-pass momentum times the charge number Z, uses the mass and charge of the hypothesis, also for the flight
+ * time of the {@code hcTier1} ATOF wedge selection, and px, py, pz of AHDC::kftrack (and the momenta p_drift and atof_s*_p) are
+ * the full momentum of that particle, not momentum over charge. The global fit of {@code gfit} stays a proton fit: its seed
+ * from AHDC::kftrack is divided by Z, but a status 5 row of AHDC::gtrack holds the Kalman-filter momentum as it is.
  *
  * The master key {@code hcTier1: "true"} (global section of the YAML, see {@link AlertTier1}; off by default) turns on the
  * high-occupancy reconstruction changes of this engine: the beam position of the run in the Kalman filter (CCDB table
@@ -232,6 +242,12 @@ public class ALERTEngine extends ReconstructionEngine {
     /** add the ALERT beam offset table to the beam position (YAML useBeamOffsetTable). */
     private boolean beamOffsetOn = false;
 
+    /** kfSpecies values and their PDG codes. */
+    private static final Map<String, Integer> KF_SPECIES = Map.of("p", 2212, "d", 1000010020, "t", 1000010030,
+            "he3", 1000020030, "he4", 1000020040);
+    /** PDG code of the hypothesis of the second Kalman-filter pass (YAML kfSpecies). */
+    private int kfPid = 2212;
+
     /** global track fit, constructed in init() only when gfit is on. */
     private GFitEngineAdapter gfit;
 
@@ -287,11 +303,12 @@ public class ALERTEngine extends ReconstructionEngine {
     boolean isGfitRecovery() { return gfitRecovery; }
     int getGfitMinHits() { return gfitMinHits; }
     double getGfitWallUm() { return gfitWallUm; }
+    int getKfPid() { return kfPid; }
 
     /**
-     * Read the gfit* and useBeamOffsetTable YAML keys and register AHDC::gtrack when gfit is on.
+     * Read the gfit*, useBeamOffsetTable and kfSpecies YAML keys and register AHDC::gtrack when gfit is on.
      * @return false if a switch holds anything other than "true" or "false", gfitMinHits is not a non-negative
-     *         integer or gfitWallUm not a number in [0, 1000)
+     *         integer, gfitWallUm not a number in [0, 1000) or kfSpecies not p, d, t, he3 or he4
      */
     boolean readGfitConfig() {
         return readGfitConfig(this::getEngineConfigString);
@@ -316,7 +333,11 @@ public class ALERTEngine extends ReconstructionEngine {
                 wallOk = false;
             }
         }
-        if (on == null || recovery == null || beamOffset == null || minHits < 0 || !wallOk) return false;
+        String spStr = config.apply("kfSpecies");
+        Integer pid = spStr == null ? Integer.valueOf(2212) : KF_SPECIES.get(spStr.trim().toLowerCase(Locale.ROOT));
+        if (pid == null) LOGGER.severe("Invalid option parsed for ALERT kfSpecies: " + spStr);
+        if (on == null || recovery == null || beamOffset == null || minHits < 0 || !wallOk || pid == null) return false;
+        kfPid = pid;
         gfitOn = on;
         gfitRecovery = recovery;
         beamOffsetOn = beamOffset;
@@ -397,6 +418,7 @@ public class ALERTEngine extends ReconstructionEngine {
         if (gfitOn) {
             gfit = new GFitEngineAdapter(gfitRecovery, AlertTier1.on() ? GFitConfig.Regime.AUTO : GFitConfig.Regime.HIGH, gfitMinHits, gfitWallUm);
             tableMap.putAll(gfit.officialTables());
+            gfit.kfCharge = PDGDatabase.getParticleById(kfPid).charge();
         }
         if (AlertTier1.on()) {
             tableMap.put(BEAM_TABLE, 3);
@@ -983,7 +1005,7 @@ public class ALERTEngine extends ReconstructionEngine {
         }
 
         // Tier-1: the ATOF wedge nearest in time to the predicted flight time. The flight time is the path from the vertex to the lower
-        // surface of the wedge over c times the mean 1/beta (proton mass, Kalman-filter momentum at the vertex and at the wedge); among
+        // surface of the wedge over c times the mean 1/beta (kfSpecies mass, Kalman-filter momentum at the vertex and at the wedge); among
         // the rows of the predicted wedges the hit with the smallest |t - tpred| is taken if it is inside +-WEDGE_TIME_WINDOW. Without a
         // valid start time there is no ATOF hit.
         if (AlertTier1.on() && bank_ATOFHits != null) {
@@ -996,8 +1018,7 @@ public class ALERTEngine extends ReconstructionEngine {
                 double p0 = Math.sqrt(track.get_px() * track.get_px() + track.get_py() * track.get_py() + track.get_pz() * track.get_pz());
                 double p2 = s2.p();
                 if (!(p0 > 0 && p2 > 0)) continue;
-                double mp = PROTON_MASS_MEV;
-                double ib = 0.5 * (Math.sqrt(1 + mp * mp / (p0 * p0)) + Math.sqrt(1 + mp * mp / (p2 * p2)));
+                double ib = wedgeInvBeta(p0, p2, kfPid);
                 double tpred = t0 + s2.sTot / SPEED_OF_LIGHT_MM_NS * ib;
                 int bestRow = selectWedgeRow(bank_ATOFHits, wedges, tpred, WEDGE_TIME_WINDOW);
                 if (bestRow >= 0) {
@@ -1045,6 +1066,12 @@ public class ALERTEngine extends ReconstructionEngine {
         }
 
         /// Second propagation : each AHDC_tracks will be fitted
+        if (kfPid != 2212) {
+            PDGParticle species = PDGDatabase.getParticleById(kfPid);
+            // the proton fit measures momentum over charge
+            for (Track track : AHDC_tracks) scaleToCharge(track, species.charge());
+            KF.set_particle(species);
+        }
         KF.set_Niter(15);
         KF.propagation(AHDC_tracks, magfield, IsMC);
 
@@ -1132,6 +1159,30 @@ public class ALERTEngine extends ReconstructionEngine {
             }     
         }
         return true;
+    }
+
+    /**
+     * Mean 1/beta of the hypothesis between the vertex and the ATOF wedge; p0 and p2 are the momenta [MeV] there of the
+     * first-pass proton fit, that is momentum over charge.
+     */
+    static double wedgeInvBeta(double p0, double p2, int pid) {
+        double mp = PROTON_MASS_MEV;
+        if (pid != 2212) {
+            PDGParticle species = PDGDatabase.getParticleById(pid);
+            mp = species.mass() * 1000;
+            p0 *= species.charge();
+            p2 *= species.charge();
+        }
+        return 0.5 * (Math.sqrt(1 + mp * mp / (p0 * p0)) + Math.sqrt(1 + mp * mp / (p2 * p2)));
+    }
+
+    /** Multiplies the momentum of the track, and its covariance accordingly, by the charge number z. */
+    static void scaleToCharge(Track track, int z) {
+        if (z == 1) return;
+        track.setPositionAndMomentumVec(new double[]{track.get_X0(), track.get_Y0(), track.get_Z0(),
+            z * track.get_px(), z * track.get_py(), z * track.get_pz()});
+        RealMatrix scale = MatrixUtils.createRealDiagonalMatrix(new double[]{1, 1, 1, z, z, z});
+        track.setErrorCovarianceMatrix(scale.multiply(track.getErrorCovarianceMatrix()).multiply(scale));
     }
 
     private static int findRow(DataBank bank, String field, int value) {

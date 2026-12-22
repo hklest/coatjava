@@ -191,4 +191,21 @@ public class ALERTEngineConfigTest {
             assertEquals(gfit, "false".equals(gfit), ev.hasBank("AHDC::gtrack"));
         }
     }
+
+    @Test
+    public void kfSpeciesValues() {
+        boolean[] ok = new boolean[1];
+        assertEquals(2212, configured(new HashMap<>(), ok).getKfPid());
+        assertTrue(ok[0]);
+        Map<String, Integer> values = Map.of("p", 2212, "P", 2212, "d", 1000010020, " T ", 1000010030, "he3", 1000020030,
+                "He4", 1000020040);
+        for (Map.Entry<String, Integer> v : values.entrySet()) {
+            assertEquals(v.getKey(), (int) v.getValue(), configured(Map.of("kfSpecies", v.getKey()), ok).getKfPid());
+            assertTrue(ok[0]);
+        }
+        for (String bad : new String[] {"", "off", "proton", "he5", "1000020040"}) {
+            configured(Map.of("kfSpecies", bad), ok);
+            assertFalse(bad, ok[0]);
+        }
+    }
 }
