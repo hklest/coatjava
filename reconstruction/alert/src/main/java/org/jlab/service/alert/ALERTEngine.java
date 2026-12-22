@@ -126,7 +126,8 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  * He3 and He4 the ATOF z likelihoods are flat; the z prior takes its shift and width per electron polar-angle bin from the
  * optional table /calibration/alert/ahdc/gfit_vertex_prior (without it the configured prior, one WARNING per run). The target
  * wall of the material stack is {@code gfitWallUm} when given, and otherwise 55 um instead of the 60 um of the fit with the key
- * off (also for "p"). The terms of {@code gfitTime} and {@code gfitDedx} still use the proton model.
+ * off (also for "p"). {@code gfitTime} then uses the
+ * flight time of that particle with constants calibrated on protons; {@code gfitDedx} still uses the proton model.
  *
  * The master key {@code hcTier1: "true"} (global section of the YAML, see {@link AlertTier1}; off by default) turns on the
  * high-occupancy reconstruction changes of this engine: the beam position of the run in the Kalman filter (CCDB table

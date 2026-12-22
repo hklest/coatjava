@@ -1,6 +1,5 @@
 package org.jlab.rec.ahdc.GlobalFit;
 
-import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
@@ -39,15 +38,7 @@ public class GFitSpeciesTest {
 	}
 
 	@Test
-	public void protonHypothesisIsTheProtonPropagation() {
-		Propagator plain = GFitToy.propagator(CFG), p = propagator(Species.P, MaterialStack.WALL_UM);
-		GFitWorkspace a = new GFitWorkspace(0), b = new GFitWorkspace(0);
-		double[] u = GFitToy.truth();
-		u[2] = Math.log(0.25);
-		int n = plain.run(u, a);
-		assertEquals(n, p.run(u, b));
-		assertArrayEquals(a.out, b.out, 0.0);
-		assertArrayEquals(a.theta0, b.theta0, 0.0);
+	public void protonHypothesisKeepsTheFieldConstants() {
 		assertEquals(CFG.bz(), CFG.withSpecies(Species.P).bz(), 0.0);
 		assertEquals(CFG.bzHelix(), CFG.withSpecies(Species.P).bzHelix(), 0.0);
 	}
