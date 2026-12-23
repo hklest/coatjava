@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ALERT tracking PRs</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1a1d);--ink:light-dark(#10262b,#e6f0f1);--soft:light-dark(#4a6066,#a5bcc1);--line:light-dark(#cfdcde,#2a4147);--deep:light-dark(#0d4450,#0a2e37);--link:light-dark(#0b6274,#7fd3e2)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.in{max-width:1160px;margin:auto}
+header{background:var(--deep);color:#fff}
+header .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,4vw,56px);align-items:center}
+h1{font-size:clamp(34px,5vw,52px);line-height:1.05;margin:0 0 16px;font-weight:800;text-wrap:balance}
+h2{font-size:clamp(23px,3vw,29px);line-height:1.15;margin:0 0 10px;font-weight:800;text-wrap:balance}
+p{margin:0 0 14px;max-width:66ch}
+header p{color:#d6e8eb}
+svg{display:block;width:100%;max-width:500px;margin:auto}
+svg text{font:600 14px Figtree,system-ui,sans-serif;fill:#fff}
+svg a:focus-visible circle{stroke:#fff;stroke-width:3}
+.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:20px}
+.flow a{display:grid;place-items:center;min-width:52px;min-height:44px;padding:0 10px;border:1px solid #7fb0ba;border-radius:6px;color:#fff;font-weight:600;text-decoration:none}
+.flow a:hover{background:#ffffff1f}
+article{display:grid;grid-template-columns:minmax(0,15rem) minmax(0,1fr);gap:8px clamp(20px,4vw,56px);padding:30px 0;border-top:1px solid var(--line);scroll-margin-top:8px}
+article:first-child{border-top:0;padding-top:0}
+.num{font-size:44px;line-height:1;font-weight:800;color:var(--link)}
+.num a{color:inherit;text-decoration:none}.num a:hover{text-decoration:underline}
+dl{margin:12px 0 0;font-size:14.5px;line-height:1.4}
+dt{color:var(--soft)}dd{margin:0 0 8px;font-weight:600;overflow-wrap:anywhere}
+.scope{color:var(--soft);font-size:16px}
+a{color:var(--link)}
+:focus-visible{outline:3px solid var(--link);outline-offset:3px}
+footer{background:var(--deep);color:#d6e8eb}footer h2{color:#fff}
+@media(max-width:640px){header .in,article{grid-template-columns:minmax(0,1fr)}dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}article h2{margin-top:6px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style></head><body>
+<header class="band"><div class="in">
+<div>
+<h1>Better ALERT tracking in seven steps</h1>
+<p>The seven pull requests form one stack, reviewed and merged in the order below. #24, #26 and #25 don't depend on each other's code. #13, #12, #14 and #15 each need everything before them.</p>
+<p>#24 and #26 are always on. Everything else sits behind a switch that is off by default.</p>
+<nav class="flow" aria-label="Pull requests in order"><a href="#pr-24">#24</a><span aria-hidden="true">→</span><a href="#pr-26">#26</a><span aria-hidden="true">→</span><a href="#pr-25">#25</a><span aria-hidden="true">→</span><a href="#pr-13">#13</a><span aria-hidden="true">→</span><a href="#pr-12">#12</a><span aria-hidden="true">→</span><a href="#pr-14">#14</a><span aria-hidden="true">→</span><a href="#pr-15">#15</a></nav>
+</div>
+<svg id="det" viewBox="0 0 420 446" role="group" aria-label="Schematic end view of ALERT: beam in the centre, rings of drift-chamber wires, ATOF ring outside, and two curved tracks, with pull request numbers where each acts"></svg>
+</div></header>
+<main class="band"><div class="in" id="list"></div></main>
+<footer class="band"><div class="in">
+<h2>About the numbers</h2>
+<p>Results are preliminary. The pull requests are on a fork and haven't been opened upstream yet. They are based on current development, including the December 18 change to the AHDC pulse baseline.</p>
+<p>“Momentum width” is the core spread of measured momentum divided by the momentum expected from elastic scattering, with outliers suppressed. Smaller is better. Hydrogen results come from 2.24 GeV beam at 75 nA (run 23014) and 300 nA (run 23011).</p>
+<p>The results for #12, #14 and #15 use dedicated ALERT calibration tables that aren't yet in the production calibration database (CCDB).</p>
+<p>Helium-target results use preselected events at 10.7 GeV and about 265 nA, taken with a slightly earlier version of the code. A tagged event is one where the other particles predict the recoil's direction. The counts require a hit in the ATOF wedges, so they are mostly protons, deuterons and tritons. They compare code versions and aren't efficiencies.</p>
+<p>Plots and full details are in each pull request.</p>
+</div></footer>
+<script>
+{
+const P=[
+[24,'Failed fits no longer leave broken tracks','Always on','None','When a Kalman track fit fails, the current code still writes an invalid track, and an error can stop the fits of later tracks in the event. This change writes nothing for a failed fit and carries on with the rest. In tests, 10–22% of the written tracks were invalid before and none were after, with 1.1–1.5% more valid tracks.','It changes how failed fits are handled, not how successful ones are calculated.'],
+[25,'Known bad channels can be ignored','useStatusTable, off by default','Channel status tables','Drift-chamber wires and ATOF channels that are known to be bad can now be left out of the reconstruction. The software reads a status table from the calibration database and drops hits from every flagged channel. In tests, flagged channels lost all their hits and the others kept theirs.','It masks channels but doesn’t correct the efficiency around them.'],
+[26,'The Hough track finder no longer fails at the edge','Always on in CV_Hough mode','None','The Hough finder looks for tracks by letting hits vote in a grid. When the best cell was at the edge, the code reached outside the grid and the event lost its ALERT result. This change keeps it inside. In two samples of 1,000 events, 302 and 468 events failed before and none did after.','The default track finder doesn’t use this code.'],
+[13,'Better tracking when the chamber is busy','hcTier1, off by default','None','At high beam current the drift chamber fills with extra hits, which makes real tracks harder to find and measure. This change improves pulse extraction, hit selection, track finding, the Kalman filter and the match to ATOF. Tagged elastic events with a track rise from 22% to 43% at 75 nA and from 10% to 26% at 300 nA, while momentum width falls from 44% to 35% and from 74% to 45%. With a helium target, recoil tracks rise from 1.5 to 5.6 per 100 tagged events.','Kalman tracks still have an azimuth about 1° too high and a transverse momentum about 17–23% too high, and unrelated tracks also increase on helium.'],
+[12,'One fit that uses everything at once','gfit, off by default','ATOF position and AHDC alignment tables','This adds a global fit that combines the wire hits, the ATOF hit, the beam position and the material each particle crosses. On the same hydrogen events, momentum width improves from 30% with the Kalman filter to 23% at 75 nA, and from 38% to 26% at 300 nA. Its results go into a separate output bank, so the Kalman tracks stay available.','The fit treats every particle as a proton in a hydrogen target, and the gain depends on the calibration tables.'],
+[14,'Tell the fits where the beam really is','useBeamOffsetTable, off by default','ALERT beam offset table','In these runs the beam passes about 1 mm from ALERT’s own axis. This change reads ALERT’s offset from the calibration database and gives the true beam position to both fits. Momentum width of the global fit improves from 23% to 18% at 75 nA and from 28.5% to 22.6% at 300 nA. A deuterium run that wasn’t used to measure the offset improves too, from 24% to 19%.','The offset was measured at 2.24 GeV and hasn’t yet been confirmed for the 10.7 GeV running.'],
+[15,'A second look for missed tracks','secondPass, off by default','Same tables as #12 and #14','After the normal finder is done, this searches the leftover hits for curved tracks that come from the beam. Efficiency for elastic recoils rises from 41% to 58% at 75 nA and from 25% to 42% at 300 nA, with accidental matches below 0.5%. With a helium target, recoil tracks rise from 3.8 to 5.8 per 100 tagged events.','It finds positively charged tracks only, the added tracks are somewhat less precise, and many of those added on helium are accidental.']
+];
+const order=[24,26,25,13,12,14,15];
+P.sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]));
+document.getElementById('list').innerHTML=P.map(([n,t,s,d,b,l])=>`<article id="pr-${n}"><div><div class="num"><a href="https://github.com/hklest/coatjava/pull/${n}" aria-label="Open pull request ${n} on GitHub">#${n}</a></div><dl><div><dt>Switch</dt><dd>${s}</dd></div><div><dt>New calibration tables</dt><dd>${d}</dd></div></dl></div><div><h2>${t}</h2><p>${b}</p><p class="scope">Scope: ${l}</p><p><a href="https://github.com/hklest/coatjava/pull/${n}">See #${n} on GitHub</a></p></div></article>`).join('');
+const C=210,R=[60,68,80,88,100,108,120,128],pt=(r,a)=>[C+r*Math.cos(a),C+r*Math.sin(a)];
+const path=(a0,k,r1)=>{let s='';for(let r=0;r<=r1;r+=4){const[x,y]=pt(r,a0+k*r);s+=(r?'L':'M')+x.toFixed(1)+' '+y.toFixed(1)}return s};
+let g='';
+for(let i=0;i<60;i++){const a=i*Math.PI/30,b=a+Math.PI/30-.018,[x1,y1]=pt(152,a),[x2,y2]=pt(152,b),[x3,y3]=pt(182,b),[x4,y4]=pt(182,a);g+=`<path d="M${x1} ${y1}L${x2} ${y2}L${x3} ${y3}L${x4} ${y4}Z" fill="#2f7685"/>`}
+R.forEach((r,j)=>{const n=Math.round(r*.62);for(let i=0;i<n;i++){const[x,y]=pt(r,(i+(j%2)/2)*2*Math.PI/n);g+=`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="1.8" fill="#79aab5"/>`}});
+g+=`<circle cx="${C}" cy="${C}" r="17" fill="none" stroke="#b9d5da" stroke-width="2"/>`;
+const T=[[-1.05,.0036,'#ff8494',''],[2.55,-.0034,'#ffffff','7 5']];
+T.forEach(([a,k,c,d])=>{g+=`<path d="${path(a,k,180)}" fill="none" stroke="${c}" stroke-width="3.5" stroke-dasharray="${d}"/>`;R.forEach(r=>{const[x,y]=pt(r,a+k*r);g+=`<circle cx="${x}" cy="${y}" r="4.5" fill="${c}"/>`})});
+const[hx,hy]=pt(48,.75);g+=`<circle cx="${hx}" cy="${hy}" r="48" fill="none" stroke="#d6e8eb" stroke-width="1.5" stroke-dasharray="3 4"/>`;
+const[bx,by]=pt(114,-2.3);g+=`<path d="M${bx-7} ${by-7}l14 14m0-14l-14 14" stroke="#fff" stroke-width="3"/>`;
+g+=`<circle cx="${C-7}" cy="${C}" r="4" fill="#fff"/>`;
+const m=(n,x,y)=>`<a href="#pr-${n}" aria-label="Go to pull request ${n}"><circle cx="${x}" cy="${y}" r="17" fill="#fff"/><text x="${x}" y="${y+5}" text-anchor="middle" style="fill:#0d4450;font-weight:800">${n}</text></a>`;
+const at=(r,a,dx=0,dy=0)=>{const[x,y]=pt(r,a);return[x+dx,y+dy]};
+g+=m(14,C-32,C-22)+m(13,...at(76,-.78,27,4))+m(24,...at(108,-.66,30,6))+m(12,...at(166,-.45))+m(15,...at(166,1.98))+m(25,...at(114,-2.3,-25,-8))+m(26,...at(96,.75,18,14));
+g+=`<text x="210" y="418" text-anchor="middle">Outer ring: ATOF. Dots: drift-chamber wires.</text><text x="210" y="438" text-anchor="middle" style="font-weight:400">End view, schematic, not to scale</text>`;
+document.getElementById('det').innerHTML=g;
+}
+</script></body></html>
