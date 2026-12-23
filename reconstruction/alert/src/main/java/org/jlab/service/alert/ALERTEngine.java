@@ -49,6 +49,8 @@ import org.jlab.rec.alert.TrackFinding.AITrackFinder;
 import org.jlab.rec.alert.TrackFinding.DistanceTrackFinder;
 import org.jlab.rec.alert.TrackFinding.GNNTrackFinder;
 import org.jlab.rec.alert.TrackFinding.HoughTrackFinder;
+import org.jlab.rec.alert.TrackFinding.Pass2TrackFinder;
+import org.jlab.rec.alert.TrackFinding.pass2.EventContext;
 import org.jlab.rec.alert.TrackFinding.TrackFinder;
 import org.jlab.rec.alert.TrackFinding.TrackFinderResult;
 import org.jlab.geom.detector.alert.AHDC.AlertDCDetector;
@@ -94,10 +96,11 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  *       gfitRecovery: "true"   # hit recovery after the fit (only with gfit)
  *       # gfitMinHits: "5"     # optional: fit only tracks with at least this many fit hits (only with gfit); absent = all tracks
  *       # gfitWallUm: "55"     # optional: target wall [um] of the fit, a number in [0, 1000); absent = the default wall
- *       useBeamOffsetTable: "false"   # add the ALERT beam offset of CCDB to the beam position in data (only with hcTier1 or gfit)
+ *       useBeamOffsetTable: "false"   # add the ALERT beam offset of CCDB to the beam position in data (only with hcTier1, gfit or secondPass)
+ *       secondPass: "false"    # second AHDC track-finding pass (only with Mode AI_GNN), writes AHDC::trackq
  * }</pre>
  *
- * The switches {@code gfit}, {@code gfitRecovery} and {@code useBeamOffsetTable} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
+ * The switches {@code gfit}, {@code gfitRecovery}, {@code useBeamOffsetTable} and {@code secondPass} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
  * {@code gfitWallUm} a number in [0, 1000); any other value
  * stops the engine. Quote every value: a number without quotes aborts the reading of the YAML configuration. With {@code gfit} off the engine
  * output is unchanged and nothing of the fit is loaded. With it on, the fit runs after the second Kalman-filter pass and needs
@@ -126,8 +129,13 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  *
  * With {@code useBeamOffsetTable: "true"} the optional CCDB table /geometry/alert/ahdc/beam_offset (cm, x_offset and y_offset at
  * index 0, 0, 0) is added to /geometry/beam/position, which gives the beam line in the AHDC frame, wherever this engine uses the
- * beam position: in the Kalman filter with {@code hcTier1} and in the global fit with {@code gfit}; AHDC::track, made before these
- * fits, does not use it. The offset is not added in simulation, which has the AHDC at its nominal position. No other detector reads the table. Without it the offset is zero and a WARNING is logged at the run change. With the key off the table is not read.
+ * beam position: in the Kalman filter with {@code hcTier1}, in the global fit with {@code gfit} and in the second pass with
+ * {@code secondPass}. The helix fit that fills AHDC::track does not use it. The offset is not added in simulation, which has the AHDC at its nominal position. No other detector reads the table. Without it the offset is zero and a WARNING is logged at the run change. With the key off the table is not read.
+ *
+ * With {@code secondPass: "true"} and {@code Mode: "AI_GNN"} a second track finder (a helix search through the beam line)
+ * runs after the GNN on the AHDC hits no GNN track uses; the Hough fallback of {@code hcTier1} then runs only if the event
+ * still has no track. It needs the CCDB table /geometry/beam/position and writes AHDC::trackq. With any other mode the key
+ * has no effect and {@link #init()} logs a WARNING. With the key off the output is unchanged.
  *
  * @author  Whit Armstrong
  * @author  Noemie Pilleux
@@ -192,14 +200,17 @@ public class ALERTEngine extends ReconstructionEngine {
         final IndexedTable ahdcGains;
         /** beam position {x, y} [mm] of the Kalman filter, (0, 0) unless Tier-1 reads the CCDB table. */
         final double[] beam;
+        /** beam position {x, y} [mm] of the second pass, (0, 0) unless secondPass reads the CCDB table. */
+        final double[] secondPassBeam;
         /** AHDC channel status for the hit recovery of the global fit, null without masking. */
         final IndexedTable ahdcStatus;
 
-        RunConstants(int run, boolean simulation, IndexedTable ahdcGains, double[] beam, IndexedTable ahdcStatus) {
+        RunConstants(int run, boolean simulation, IndexedTable ahdcGains, double[] beam, double[] secondPassBeam, IndexedTable ahdcStatus) {
             this.run = run;
             this.simulation = simulation;
             this.ahdcGains = ahdcGains;
             this.beam = beam;
+            this.secondPassBeam = secondPassBeam;
             this.ahdcStatus = ahdcStatus;
         }
     }
@@ -213,16 +224,16 @@ public class ALERTEngine extends ReconstructionEngine {
             if (c != null && c.run == newRun && c.simulation == simulation) return c;
             IndexedTable gains = this.getConstantsManager().getConstants(newRun, "/calibration/alert/ahdc/gains");
             double[] beam = {0.0, 0.0};
-            if (AlertTier1.on()) {
+            if (AlertTier1.on() || secondPassOn) {
                 try {
                     beam = new CcdbConstants(this::gfitTable).beamXY(newRun, simulation);
                 } catch (RuntimeException e) {
-                    LOGGER.warning("beam table missing for run " + newRun + ", AHDC KF beamline point at the origin: " + e);
+                    LOGGER.warning("beam table missing for run " + newRun + ", beam of the AHDC tracking at the origin: " + e);
                 }
             }
             IndexedTable status = gfitOn && gfitRecovery && AHDCEngine.useStatusTable(this)
                     ? AHDCEngine.statusTable(this, "AHDC (global fit)", "/calibration/alert/ahdc/status", 3, true, newRun) : null;
-            c = new RunConstants(newRun, simulation, gains, beam, status);
+            c = new RunConstants(newRun, simulation, gains, AlertTier1.on() ? beam : new double[] {0.0, 0.0}, beam, status);
             runConstants = c;
             return c;
         }
@@ -252,6 +263,9 @@ public class ALERTEngine extends ReconstructionEngine {
 
     /** add the ALERT beam offset table to the beam position (YAML useBeamOffsetTable). */
     private boolean beamOffsetOn = false;
+
+    /** second AHDC track-finding pass (YAML secondPass). */
+    private boolean secondPassOn = false;
 
     /** global track fit, constructed in init() only when gfit is on. */
     private GFitEngineAdapter gfit;
@@ -305,12 +319,13 @@ public class ALERTEngine extends ReconstructionEngine {
 
     boolean isBeamOffsetOn() { return beamOffsetOn; }
     boolean isGfitOn() { return gfitOn; }
+    boolean isSecondPassOn() { return secondPassOn; }
     boolean isGfitRecovery() { return gfitRecovery; }
     int getGfitMinHits() { return gfitMinHits; }
     double getGfitWallUm() { return gfitWallUm; }
 
     /**
-     * Read the gfit* and useBeamOffsetTable YAML keys and register AHDC::gtrack when gfit is on.
+     * Read the gfit*, useBeamOffsetTable and secondPass YAML keys and register AHDC::gtrack when gfit is on.
      * @return false if a switch holds anything other than "true" or "false", gfitMinHits is not a non-negative
      *         integer or gfitWallUm not a number in [0, 1000)
      */
@@ -322,6 +337,7 @@ public class ALERTEngine extends ReconstructionEngine {
         Boolean on = readSwitch(config, "gfit", false);
         Boolean recovery = readSwitch(config, "gfitRecovery", true);
         Boolean beamOffset = readSwitch(config, "useBeamOffsetTable", false);
+        Boolean secondPass = readSwitch(config, "secondPass", false);
         int minHits = readCount(config, "gfitMinHits");
         String wallStr = config.apply("gfitWallUm");
         double wallUm = Double.NaN;
@@ -337,10 +353,11 @@ public class ALERTEngine extends ReconstructionEngine {
                 wallOk = false;
             }
         }
-        if (on == null || recovery == null || beamOffset == null || minHits < 0 || !wallOk) return false;
+        if (on == null || recovery == null || beamOffset == null || secondPass == null || minHits < 0 || !wallOk) return false;
         gfitOn = on;
         gfitRecovery = recovery;
         beamOffsetOn = beamOffset;
+        secondPassOn = secondPass;
         gfitMinHits = minHits;
         gfitWallUm = wallUm;
         if (gfitOn) this.registerOutputBank("AHDC::gtrack");
@@ -369,6 +386,19 @@ public class ALERTEngine extends ReconstructionEngine {
         }
         LOGGER.severe("Invalid option parsed for ALERT " + key + ": " + v);
         return -1;
+    }
+
+    /** AHDC shift [mm] in z with respect to the center of CLAS, by torus sign. */
+    private static double vzShift(DataBank runBank) {
+        // inbending  --> torus -1 --> 10.6 GeV run
+        // outbending --> torus +1 --> 2.24 GeV run
+        return (runBank.getFloat("torus", 0) > 0) ? -67 : -36;
+    }
+
+    /** Second-pass inputs of an event; the bending direction follows the solenoid scale of RUN::config, as in the Kalman filter. */
+    static EventContext secondPassContext(DataEvent event, DataBank runBank, boolean simulation, double[] beam, boolean startSubtracted) {
+        return EventContext.fromEvent(event, vzShift(runBank), beam[0], beam[1], wedgeTimeOrigin(event, simulation, startSubtracted),
+                runBank.getFloat("solenoid", 0) > 0);
     }
 
     public void setB(double B) {
@@ -419,24 +449,28 @@ public class ALERTEngine extends ReconstructionEngine {
             gfit = new GFitEngineAdapter(gfitRecovery, AlertTier1.on() ? GFitConfig.Regime.AUTO : GFitConfig.Regime.HIGH, gfitMinHits, gfitWallUm);
             tableMap.putAll(gfit.officialTables());
         }
-        if (AlertTier1.on()) {
+        TrackFindingMode mode = TrackFindingMode.AI_GNN;
+        String modeConfig = this.getEngineConfigString("Mode");
+        if (modeConfig != null) mode = TrackFindingMode.valueOf(modeConfig);
+        if (secondPassOn && mode != TrackFindingMode.AI_GNN) {
+            LOGGER.warning("ALERT secondPass has no effect with Mode " + mode + ", only with AI_GNN");
+            secondPassOn = false;
+        }
+        if (AlertTier1.on() || secondPassOn) {
             tableMap.put(BEAM_TABLE, 3);
         }
-        if (beamOffsetOn && !gfitOn && !AlertTier1.on()) {
-            LOGGER.warning("ALERT useBeamOffsetTable has no effect without hcTier1 or gfit");
+        if (beamOffsetOn && !gfitOn && !AlertTier1.on() && !secondPassOn) {
+            LOGGER.warning("ALERT useBeamOffsetTable has no effect without hcTier1, gfit or secondPass");
             beamOffsetOn = false;
         }
         requireConstants(tableMap);
         this.getConstantsManager().setVariation("default");
 
-        TrackFindingMode mode = TrackFindingMode.AI_GNN;
-        String modeConfig = this.getEngineConfigString("Mode");
-        if (modeConfig != null) mode = TrackFindingMode.valueOf(modeConfig);
         switch (mode) {
             case AI_MLP:            trackFinder = new AITrackFinder();       break;
             case CV_Distance:       trackFinder = new DistanceTrackFinder(); break;
             case CV_Hough:          trackFinder = new HoughTrackFinder();    break;
-            case AI_GNN:            trackFinder = new GNNTrackFinder();      break;
+            case AI_GNN:            trackFinder = secondPassOn ? new Pass2TrackFinder() : new GNNTrackFinder(); break;
         }
         // PrePID/PostPID run after track finding for every mode; only matching is AI-mode specific.
         if (!AlertTier1.on() || mode == TrackFindingMode.AI_MLP || mode == TrackFindingMode.AI_GNN) {
@@ -449,6 +483,7 @@ public class ALERTEngine extends ReconstructionEngine {
                 "AHDC::mc", "AHDC::kftrack", "AHDC::kffit", "AHDC::kfhits",
                 "ALERT::projections", "ALERT::ai:projections", 
                 "ALERT::ai:prepid", "ALERT::ai:pid");
+        if (trackFinder instanceof Pass2TrackFinder) this.registerOutputBank("AHDC::trackq");
 
         return true;
     }
@@ -522,7 +557,13 @@ public class ALERTEngine extends ReconstructionEngine {
             // are passed for finders that build joint AHDC+ATOF graphs (GNN); the
             // AHDC-only finders ignore them.
             List<AtofHitStub> atofHitsForGNN = extractAtofHits(event);
-            TrackFinderResult trackResult = trackFinder.findTracks(AHDC_Hits, atofHitsForGNN);
+            TrackFinderResult trackResult;
+            if (trackFinder instanceof Pass2TrackFinder secondPass) {
+                EventContext ctx = secondPassContext(event, runBank, simulation, constants.secondPassBeam, ATOFEngine.isStartTimeSubtracted());
+                trackResult = secondPass.findTracks(AHDC_Hits, atofHitsForGNN, ctx);
+            } else {
+                trackResult = trackFinder.findTracks(AHDC_Hits, atofHitsForGNN);
+            }
             if (!trackResult.isValid()) {
                 return false;
             }
@@ -594,6 +635,8 @@ public class ALERTEngine extends ReconstructionEngine {
             event.appendBank(recoTracksBank);
             event.appendBank(recoInterClusterBank);
             event.appendBank(clustersDocaBank);
+            if (trackFinder instanceof Pass2TrackFinder)
+                event.appendBank(ahdcWriter.fillAHDCTrackQBank(event, AHDC_Tracks));
 
             if (simulation) {
                 DataBank recoMCBank = ahdcWriter.fillAHDCMCTrackBank(event);
@@ -783,10 +826,7 @@ public class ALERTEngine extends ReconstructionEngine {
         if (!event.hasBank("AHDC::hits")) {return false;}
 
         /// vz shift with respect to the center of the CLAS (mm)
-        double torus = runBank.getFloat("torus", 0);
-        // inbending  --> torus -1 --> 10.6 GeV run
-        // outbending --> torus +1 --> 2.24 GeV run
-        double vz_shift = (torus > 0) ? -67 : -36 ;
+        double vz_shift = vzShift(runBank);
         // atof vz shift with respect to the AHDC
         double atof_alignement = 0;
 
