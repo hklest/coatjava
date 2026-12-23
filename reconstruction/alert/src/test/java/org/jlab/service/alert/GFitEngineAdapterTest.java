@@ -312,7 +312,7 @@ public class GFitEngineAdapterTest {
     public void beamIsTheRunBeamPosition() {
         Map<String, IndexedTable> m = new HashMap<>();
         m.put(CcdbConstants.BEAM, beam(0.052, -0.023));
-        double[] b = new CcdbConstants((run, name) -> m.get(name)).beamXY(1);
+        double[] b = new CcdbConstants((run, name) -> m.get(name)).beamXY(1, false);
         assertArrayEquals(new double[] {0.52, -0.23}, b, 1e-12);
         GFitEngineAdapter.Fits f = fits(GFitConfig.stockDefault(), b);
         assertEquals(0.52, f.cfg.beamX(), 1e-12);
@@ -334,14 +334,14 @@ public class GFitEngineAdapterTest {
     public void regimeSelection() {
         double[] beam = {-1.05, 0.0};
         GFitEngineAdapter.Fits high = fits(GFitConfig.highRateDefault(), beam), low = fits(GFitConfig.lowRateDefault(), beam);
-        GFitEngineAdapter.RunContext single = new GFitEngineAdapter.RunContext(1, null, true, Collections.emptyList(), high, null, null, null,
+        GFitEngineAdapter.RunContext single = new GFitEngineAdapter.RunContext(1, null, false, true, Collections.emptyList(), high, null, null, null,
             GFitEngineAdapter.WEDGES_THRESH);
         assertSame(high, single.selectFits(emptyEvent()));
 
-        GFitEngineAdapter.RunContext lowRun = new GFitEngineAdapter.RunContext(1, null, true, Collections.emptyList(), high, low, null, null,
+        GFitEngineAdapter.RunContext lowRun = new GFitEngineAdapter.RunContext(1, null, false, true, Collections.emptyList(), high, low, null, null,
             GFitEngineAdapter.WEDGES_THRESH);
         assertSame(low, lowRun.selectFits(atofEvent(9)));
-        GFitEngineAdapter.RunContext highRun = new GFitEngineAdapter.RunContext(2, null, true, Collections.emptyList(), high, low, null, null,
+        GFitEngineAdapter.RunContext highRun = new GFitEngineAdapter.RunContext(2, null, false, true, Collections.emptyList(), high, low, null, null,
             GFitEngineAdapter.WEDGES_THRESH);
         assertSame(high, highRun.selectFits(atofEvent(20)));
     }

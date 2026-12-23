@@ -8,6 +8,8 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -254,12 +256,17 @@ public class AlertStatusMapTest {
 
     /** Log levels of a statusTable call with masking requested on the sqlite CCDB file {@code db}; the table must come back null. */
     private static List<Level> statusLevels(File db, AHDCEngine engine) {
+        return levels(db, AHDCEngine.class, "AHDC channel status", () -> AHDCEngine.statusTable(engine, "AHDC", "/calibration/alert/ahdc/status", 3, true, 11));
+    }
+
+    /** Levels of the messages of class {@code logged} that contain {@code table} during {@code load}, which must give null. */
+    private static List<Level> levels(File db, Class<?> logged, String table, Supplier<IndexedTable> load) {
         String clas12Dir = System.getProperty("CLAS12DIR"), ccdb = System.getProperty("CCDB_DATABASE");
-        Logger logger = Logger.getLogger(AHDCEngine.class.getName());
+        Logger logger = Logger.getLogger(logged.getName());
         Level level = logger.getLevel();
         List<Level> levels = new ArrayList<>();
         Handler handler = new Handler() {
-            @Override public void publish(LogRecord r) { if (r.getMessage().startsWith("AHDC channel status")) levels.add(r.getLevel()); }
+            @Override public void publish(LogRecord r) { if (r.getMessage().contains(table)) levels.add(r.getLevel()); }
             @Override public void flush() {}
             @Override public void close() {}
         };
@@ -268,7 +275,7 @@ public class AlertStatusMapTest {
             System.setProperty("CCDB_DATABASE", db.getName());
             logger.setLevel(Level.ALL);
             logger.addHandler(handler);
-            assertNull(AHDCEngine.statusTable(engine, "AHDC", "/calibration/alert/ahdc/status", 3, true, 11));
+            assertNull(load.get());
         } finally {
             logger.removeHandler(handler);
             logger.setLevel(level);
@@ -278,6 +285,40 @@ public class AlertStatusMapTest {
         return levels;
     }
 
+    private static void createEmptyCcdb(File db) throws Exception {
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + db); Statement s = c.createStatement()) {
+            s.execute("CREATE TABLE directories (id, parentId, name, created, modified, comment)");
+            s.execute("CREATE TABLE variations (id, parentId, name)");
+            s.execute("CREATE TABLE assignments (id, modified, created, runRangeId, variationId, constantSetId)");
+            s.execute("CREATE TABLE runRanges (id, runMin, runMax)");
+            s.execute("CREATE TABLE constantSets (id, vault, constantTypeId)");
+            s.execute("CREATE TABLE typeTables (id, name, directoryId, nRows, nColumns, comment)");
+            s.execute("CREATE TABLE columns (id, name, columnType, typeId, `order`)");
+        }
+    }
+
+    /** With useBeamOffsetTable on, a CCDB without the table gives one WARNING per run that names it; with the key off it is not read. */
+    @Test
+    public void missingBeamOffsetTable() throws Exception {
+        Assume.assumeTrue(System.getenv("CCDB_CONNECTION") == null && System.getenv("CCDB_DATABASE") == null);
+        String table = "/geometry/alert/ahdc/beam_offset";
+        File dir = Files.createTempDirectory("ccdb").toFile();
+        File empty = new File(dir, "empty.sqlite");
+        try {
+            createEmptyCcdb(empty);
+            for (String key : new String[] {"false", "true"}) {
+                ALERTEngine engine = new ALERTEngine();
+                assertTrue(engine.readGfitConfig(Map.of("useBeamOffsetTable", key)::get));
+                List<Level> warned = "true".equals(key) ? List.of(Level.WARNING) : List.of();
+                assertEquals(key, warned, levels(empty, ALERTEngine.class, table, () -> engine.gfitTable(11, table)));
+                assertEquals(key, List.of(), levels(empty, ALERTEngine.class, table, () -> engine.gfitTable(11, table)));
+            }
+        } finally {
+            empty.delete();
+            dir.delete();
+        }
+    }
+
     /** With masking requested an absent table warns and goes on; a database that cannot be read stops the engine. */
     @Test
     public void unreadableStatusTableIsNotTakenForAnAbsentOne() throws Exception {
@@ -285,15 +326,7 @@ public class AlertStatusMapTest {
         File dir = Files.createTempDirectory("ccdb").toFile();
         File empty = new File(dir, "empty.sqlite"), broken = new File(dir, "broken.sqlite");
         try {
-            try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + empty); Statement s = c.createStatement()) {
-                s.execute("CREATE TABLE directories (id, parentId, name, created, modified, comment)");
-                s.execute("CREATE TABLE variations (id, parentId, name)");
-                s.execute("CREATE TABLE assignments (id, modified, created, runRangeId, variationId, constantSetId)");
-                s.execute("CREATE TABLE runRanges (id, runMin, runMax)");
-                s.execute("CREATE TABLE constantSets (id, vault, constantTypeId)");
-                s.execute("CREATE TABLE typeTables (id, name, directoryId, nRows, nColumns, comment)");
-                s.execute("CREATE TABLE columns (id, name, columnType, typeId, `order`)");
-            }
+            createEmptyCcdb(empty);
             Files.writeString(broken.toPath(), "this is not a database, so every query of it fails");
             AHDCEngine engine = engineWithKey("true");
             assertEquals(List.of(Level.WARNING), statusLevels(empty, engine));

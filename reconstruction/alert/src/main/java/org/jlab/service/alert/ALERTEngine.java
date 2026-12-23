@@ -94,9 +94,10 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  *       gfitRecovery: "true"   # hit recovery after the fit (only with gfit)
  *       # gfitMinHits: "5"     # optional: fit only tracks with at least this many fit hits (only with gfit); absent = all tracks
  *       # gfitWallUm: "55"     # optional: target wall [um] of the fit, a number in [0, 1000); absent = the default wall
+ *       useBeamOffsetTable: "false"   # add the ALERT beam offset of CCDB to the beam position in data (only with hcTier1 or gfit)
  * }</pre>
  *
- * The switches {@code gfit} and {@code gfitRecovery} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
+ * The switches {@code gfit}, {@code gfitRecovery} and {@code useBeamOffsetTable} accept only "true" or "false", {@code gfitMinHits} a non-negative integer and
  * {@code gfitWallUm} a number in [0, 1000); any other value
  * stops the engine. Quote every value: a number without quotes aborts the reading of the YAML configuration. With {@code gfit} off the engine
  * output is unchanged and nothing of the fit is loaded. With it on, the fit runs after the second Kalman-filter pass and needs
@@ -122,6 +123,11 @@ import org.jlab.rec.alert.AIPID.PIDResult;
  * With {@code gfit} the global fit runs for it too; with {@code hcTier1} it counts as 0 wedges in the running mean that selects the fit configuration.
  * By default (off) such an event stops after track finding and gets no AHDC::kftrack. The key accepts only "true" or "false"; any other
  * value stops the engine.
+ *
+ * With {@code useBeamOffsetTable: "true"} the optional CCDB table /geometry/alert/ahdc/beam_offset (cm, x_offset and y_offset at
+ * index 0, 0, 0) is added to /geometry/beam/position, which gives the beam line in the AHDC frame, wherever this engine uses the
+ * beam position: in the Kalman filter with {@code hcTier1} and in the global fit with {@code gfit}; AHDC::track, made before these
+ * fits, does not use it. The offset is not added in simulation, which has the AHDC at its nominal position. No other detector reads the table. Without it the offset is zero and a WARNING is logged at the run change. With the key off the table is not read.
  *
  * @author  Whit Armstrong
  * @author  Noemie Pilleux
@@ -182,14 +188,16 @@ public class ALERTEngine extends ReconstructionEngine {
     /** Constants of one run; immutable, so an event uses the ones of its own run also when the run changes in another thread. */
     private static final class RunConstants {
         final int run;
+        final boolean simulation;
         final IndexedTable ahdcGains;
         /** beam position {x, y} [mm] of the Kalman filter, (0, 0) unless Tier-1 reads the CCDB table. */
         final double[] beam;
         /** AHDC channel status for the hit recovery of the global fit, null without masking. */
         final IndexedTable ahdcStatus;
 
-        RunConstants(int run, IndexedTable ahdcGains, double[] beam, IndexedTable ahdcStatus) {
+        RunConstants(int run, boolean simulation, IndexedTable ahdcGains, double[] beam, IndexedTable ahdcStatus) {
             this.run = run;
+            this.simulation = simulation;
             this.ahdcGains = ahdcGains;
             this.beam = beam;
             this.ahdcStatus = ahdcStatus;
@@ -197,27 +205,24 @@ public class ALERTEngine extends ReconstructionEngine {
     }
 
     /** Constants of the run; at a run change one thread reads them and the others wait. */
-    private RunConstants runConstants(int newRun) {
+    private RunConstants runConstants(int newRun, boolean simulation) {
         RunConstants c = runConstants;
-        if (c != null && c.run == newRun) return c;
+        if (c != null && c.run == newRun && c.simulation == simulation) return c;
         synchronized (this) {
             c = runConstants;
-            if (c != null && c.run == newRun) return c;
+            if (c != null && c.run == newRun && c.simulation == simulation) return c;
             IndexedTable gains = this.getConstantsManager().getConstants(newRun, "/calibration/alert/ahdc/gains");
             double[] beam = {0.0, 0.0};
             if (AlertTier1.on()) {
                 try {
-                    IndexedTable beamTable = this.getConstantsManager().getConstants(newRun, BEAM_TABLE);
-                    // cm to mm
-                    beam = new double[] {10.0 * beamTable.getDoubleValue("x_offset", 0, 0, 0),
-                                         10.0 * beamTable.getDoubleValue("y_offset", 0, 0, 0)};
+                    beam = new CcdbConstants(this::gfitTable).beamXY(newRun, simulation);
                 } catch (RuntimeException e) {
                     LOGGER.warning("beam table missing for run " + newRun + ", AHDC KF beamline point at the origin: " + e);
                 }
             }
             IndexedTable status = gfitOn && gfitRecovery && AHDCEngine.useStatusTable(this)
                     ? AHDCEngine.statusTable(this, "AHDC (global fit)", "/calibration/alert/ahdc/status", 3, true, newRun) : null;
-            c = new RunConstants(newRun, gains, beam, status);
+            c = new RunConstants(newRun, simulation, gains, beam, status);
             runConstants = c;
             return c;
         }
@@ -245,6 +250,9 @@ public class ALERTEngine extends ReconstructionEngine {
     /** target wall override [um] (YAML gfitWallUm), NaN = the default wall of the fit. */
     private double gfitWallUm = Double.NaN;
 
+    /** add the ALERT beam offset table to the beam position (YAML useBeamOffsetTable). */
+    private boolean beamOffsetOn = false;
+
     /** global track fit, constructed in init() only when gfit is on. */
     private GFitEngineAdapter gfit;
 
@@ -255,9 +263,11 @@ public class ALERTEngine extends ReconstructionEngine {
 
     /**
      * A table of the fit: the tables of {@link GFitEngineAdapter#NEW_TABLES} are not in the official CCDB and come through the
-     * tolerant loader (read once per run, null when missing), the others from the constants manager.
+     * tolerant loader (read once per run, null when missing), the others from the constants manager. The Kalman filter takes its
+     * beam position from here too. The beam offset is null, and not read, unless useBeamOffsetTable is on.
      */
     IndexedTable gfitTable(int run, String name) {
+        if (name.equals(CcdbConstants.BEAM_OFFSET) && !beamOffsetOn) return null;
         if (!GFitEngineAdapter.NEW_TABLES.contains(name)) return this.getConstantsManager().getConstants(run, name);
         synchronized (gfitNewTables) {
             if (run != gfitNewTablesRun) {
@@ -275,7 +285,8 @@ public class ALERTEngine extends ReconstructionEngine {
                     throw e;
                 }
                 boolean noTerm = name.equals(CcdbConstants.ATOF_POSITION) && (t == null || !t.hasEntry(0, 0, 0));
-                LOGGER.log(noTerm ? Level.WARNING : Level.INFO, "ALERT global fit table " + name + ", run " + run + ": " + (t != null
+                if (name.equals(CcdbConstants.BEAM_OFFSET)) logBeamOffset(run, t);
+                else LOGGER.log(noTerm ? Level.WARNING : Level.INFO, "ALERT global fit table " + name + ", run " + run + ": " + (t != null
                         ? "found with " + t.getRowCount() + " rows" + (noTerm ? " but without row (0, 0, 0), no ATOF term in the fit" : "")
                         : noTerm ? "not available, no ATOF term in the fit"
                         : "not available, neutral bar z recalibration (offset 0, scale 1)"));
@@ -285,13 +296,21 @@ public class ALERTEngine extends ReconstructionEngine {
         }
     }
 
+    private static void logBeamOffset(int run, IndexedTable t) {
+        if (t == null || !t.hasEntry(0, 0, 0)) LOGGER.warning("ALERT beam offset table " + CcdbConstants.BEAM_OFFSET + ", run " + run
+                + ": not available, no offset added to " + BEAM_TABLE + " (useBeamOffsetTable is true)");
+        else LOGGER.info("ALERT beam offset table " + CcdbConstants.BEAM_OFFSET + ", run " + run + ": (" + t.getDoubleValue("x_offset", 0, 0, 0)
+                + ", " + t.getDoubleValue("y_offset", 0, 0, 0) + ") cm added to " + BEAM_TABLE + " in ALERT");
+    }
+
+    boolean isBeamOffsetOn() { return beamOffsetOn; }
     boolean isGfitOn() { return gfitOn; }
     boolean isGfitRecovery() { return gfitRecovery; }
     int getGfitMinHits() { return gfitMinHits; }
     double getGfitWallUm() { return gfitWallUm; }
 
     /**
-     * Read the gfit* YAML keys and register AHDC::gtrack when gfit is on.
+     * Read the gfit* and useBeamOffsetTable YAML keys and register AHDC::gtrack when gfit is on.
      * @return false if a switch holds anything other than "true" or "false", gfitMinHits is not a non-negative
      *         integer or gfitWallUm not a number in [0, 1000)
      */
@@ -302,6 +321,7 @@ public class ALERTEngine extends ReconstructionEngine {
     boolean readGfitConfig(Function<String, String> config) {
         Boolean on = readSwitch(config, "gfit", false);
         Boolean recovery = readSwitch(config, "gfitRecovery", true);
+        Boolean beamOffset = readSwitch(config, "useBeamOffsetTable", false);
         int minHits = readCount(config, "gfitMinHits");
         String wallStr = config.apply("gfitWallUm");
         double wallUm = Double.NaN;
@@ -317,9 +337,10 @@ public class ALERTEngine extends ReconstructionEngine {
                 wallOk = false;
             }
         }
-        if (on == null || recovery == null || minHits < 0 || !wallOk) return false;
+        if (on == null || recovery == null || beamOffset == null || minHits < 0 || !wallOk) return false;
         gfitOn = on;
         gfitRecovery = recovery;
+        beamOffsetOn = beamOffset;
         gfitMinHits = minHits;
         gfitWallUm = wallUm;
         if (gfitOn) this.registerOutputBank("AHDC::gtrack");
@@ -401,6 +422,10 @@ public class ALERTEngine extends ReconstructionEngine {
         if (AlertTier1.on()) {
             tableMap.put(BEAM_TABLE, 3);
         }
+        if (beamOffsetOn && !gfitOn && !AlertTier1.on()) {
+            LOGGER.warning("ALERT useBeamOffsetTable has no effect without hcTier1 or gfit");
+            beamOffsetOn = false;
+        }
         requireConstants(tableMap);
         this.getConstantsManager().setVariation("default");
 
@@ -456,10 +481,6 @@ public class ALERTEngine extends ReconstructionEngine {
             return true;
         }
 
-        final RunConstants constants = runConstants(newRun);
-        if (getFatal()) return false; // a table of the run could not be read
-        final double beamX = constants.beam[0];
-        final double beamY = constants.beam[1];
 
         // ===========================================================================
         // AHDC track-finding pipeline (preclustering, track finder, DOCA, helix fit)
@@ -468,6 +489,10 @@ public class ALERTEngine extends ReconstructionEngine {
         // then rewrites AHDC::hits and writes the cluster/track/intercluster banks.
         // ===========================================================================
         boolean simulation = event.hasBank("MC::Particle");
+        final RunConstants constants = runConstants(newRun, simulation);
+        if (getFatal()) return false; // a table of the run could not be read
+        final double beamX = constants.beam[0];
+        final double beamY = constants.beam[1];
 
         if (event.hasBank("AHDC::hits")) {
 

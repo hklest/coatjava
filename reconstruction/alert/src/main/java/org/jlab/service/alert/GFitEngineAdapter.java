@@ -61,7 +61,7 @@ import org.jlab.utils.groups.IndexedTable;
  * magnitude and sign of the helix-model field from it, wire geometry from the engine's detector,
  * beam position and ATOF tables from CCDB. The tables come through a {@link CcdbConstants.TableSource}. The beam position (and,
  * with recovery, the AHDC time tables) are in the official CCDB and are required by the engine through
- * {@code requireConstants} ({@link #officialTables()}). The two ATOF tables {@link #NEW_TABLES} do not exist in the official
+ * {@code requireConstants} ({@link #officialTables()}). The two ATOF tables and the ALERT beam offset ({@link #NEW_TABLES}) do not exist in the official
  * CCDB and are optional: the engine must not require them (the ConstantsManager would halt the whole ALERT engine for a missing
  * one), so the source it passes reads them through a tolerant loader that returns null for a missing table; see
  * {@link CcdbConstants} for the values used then.
@@ -123,8 +123,8 @@ class GFitEngineAdapter {
         return AlertTier1.on() ? GFitConfig.forRegime(regime) : GFitConfig.stockDefault();
     }
 
-    /** the tables of the fit that are not in the official CCDB: the ATOF position parameters and bar z recalibration. */
-    static final Set<String> NEW_TABLES = Set.of(CcdbConstants.ATOF_POSITION, CcdbConstants.ATOF_BAR_Z);
+    /** the tables of the fit that are not in the official CCDB: the ATOF position parameters, the bar z recalibration and the ALERT beam offset. */
+    static final Set<String> NEW_TABLES = Set.of(CcdbConstants.ATOF_POSITION, CcdbConstants.ATOF_BAR_Z, CcdbConstants.BEAM_OFFSET);
 
     /** all CCDB tables the fit needs, name to index depth; the per-run check uses this list. */
     Map<String, Integer> requiredTables() {
@@ -208,6 +208,7 @@ class GFitEngineAdapter {
     static final class RunContext {
         final int run;
         final AlertDCDetector det;
+        final boolean mc;
         /** the run has the ATOF position parameters. */
         final boolean atofTerm;
         /** missing CCDB tables; the fit is skipped when not empty. */
@@ -217,9 +218,9 @@ class GFitEngineAdapter {
         final double wedgesThresh;
         final AtomicLong autoEvents = new AtomicLong(), autoWedges = new AtomicLong();
 
-        RunContext(int run, AlertDCDetector det, boolean atofTerm, List<String> missing, Fits fits, Fits fitsLow, IndexedTable t0, IndexedTable t2d,
+        RunContext(int run, AlertDCDetector det, boolean mc, boolean atofTerm, List<String> missing, Fits fits, Fits fitsLow, IndexedTable t0, IndexedTable t2d,
                 double wedgesThresh) {
-            this.run = run; this.det = det; this.atofTerm = atofTerm; this.missing = missing; this.fits = fits; this.fitsLow = fitsLow;
+            this.run = run; this.det = det; this.mc = mc; this.atofTerm = atofTerm; this.missing = missing; this.fits = fits; this.fitsLow = fitsLow;
             this.t0 = t0; this.t2d = t2d; this.wedgesThresh = wedgesThresh;
         }
 
@@ -242,12 +243,12 @@ class GFitEngineAdapter {
         }
     }
 
-    private RunContext context(int run, AlertDCDetector det, double vzShift, CcdbConstants.TableSource src) {
+    private RunContext context(int run, AlertDCDetector det, boolean mc, double vzShift, CcdbConstants.TableSource src) {
         RunContext c = ctx;
-        if (c != null && c.run == run && c.det == det) return c;
+        if (c != null && c.run == run && c.det == det && c.mc == mc) return c;
         synchronized (this) {
             c = ctx;
-            if (c != null && c.run == run && c.det == det) return c;
+            if (c != null && c.run == run && c.det == det && c.mc == mc) return c;
             List<String> missing = new ArrayList<>();
             for (String name : requiredTables().keySet()) if (src.table(run, name) == null) missing.add(name);
             Fits fits = null, fitsLow = null;
@@ -257,7 +258,7 @@ class GFitEngineAdapter {
                 CcdbConstants consts = new CcdbConstants(src);
                 AtofPositionTable tab = consts.atofPosition(run);
                 atofTerm = consts.hasAtofPosition(run);
-                double[] beam = consts.beamXY(run);
+                double[] beam = consts.beamXY(run, mc);
                 CellGeometry geo = geometry(det);
                 FieldGrid field = field(vzShift);
                 Propagator prop = new Propagator(field, MaterialStack.standard(cfg.wallUm()), beam[0], beam[1]);
@@ -275,7 +276,7 @@ class GFitEngineAdapter {
                 LOGGER.severe("ALERT global fit skipped for run " + run + " (no AHDC::gtrack): CCDB table(s) missing: "
                         + String.join(", ", missing));
             }
-            c = new RunContext(run, det, atofTerm, missing, fits, fitsLow, t0, t2d, WEDGES_THRESH);
+            c = new RunContext(run, det, mc, atofTerm, missing, fits, fitsLow, t0, t2d, WEDGES_THRESH);
             ctx = c;
             return c;
         }
@@ -355,7 +356,7 @@ class GFitEngineAdapter {
 
     private void fill(DataEvent event, int run, AlertDCDetector det, CcdbConstants.TableSource src, List<Track> tracks,
             DataBank kfBank, DataBank trackBank, double vzShift, boolean mc, IndexedTable status) {
-        RunContext c = context(run, det, vzShift, src);
+        RunContext c = context(run, det, mc, vzShift, src);
         if (!c.missing.isEmpty()) return;
         Row[] rows = new Row[tracks.size()];
         if (!tracks.isEmpty()) {
