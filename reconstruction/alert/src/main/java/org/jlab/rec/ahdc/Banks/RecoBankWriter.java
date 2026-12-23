@@ -1,6 +1,7 @@
 package org.jlab.rec.ahdc.Banks;
 
 import org.apache.commons.math3.linear.RealMatrix;
+import org.jlab.rec.alert.AlertTier1;
 import org.jlab.io.base.DataBank;
 import org.jlab.io.base.DataEvent;
 import org.jlab.rec.alert.AI.InterCluster;
@@ -90,9 +91,16 @@ public class RecoBankWriter {
 		return bank;
 	}
 
+	/// Number of non-null entries (Tier-1 key): one bank row per written track, no unwritten rows.
+	static int nNonNull(ArrayList<Track> tracks) {
+		int n = 0;
+		for (Track t : tracks) if (t != null) n++;
+		return n;
+	}
+
 	public DataBank fillAHDCTrackBank(DataEvent event, ArrayList<Track> tracks) {
 
-		DataBank bank = event.createBank("AHDC::track", tracks.size());
+		DataBank bank = event.createBank("AHDC::track", AlertTier1.on() ? nNonNull(tracks) : tracks.size());
 
 		int row = 0;
 
@@ -116,7 +124,8 @@ public class RecoBankWriter {
 			bank.setInt("sum_adc", row, (int) track.get_sum_adc());
 			bank.setFloat("path", row, (float) track.get_path());
 			bank.setFloat("dEdx", row, (float) track.get_dEdx());
-			bank.setFloat("p_drift", row, (float) track.get_p_drift());
+			// p_drift of the track (set by the KF); -1 marks a classical-fallback track
+			bank.setFloat("p_drift", row, (track.getCandidate() != null && track.getCandidate().isFallback()) ? -1f : (float) track.get_p_drift());
 			bank.setFloat("chi2", row, (float) track.get_chi2());
 			bank.setFloat("sum_residuals", row, (float) track.get_sum_residuals());
 			row++;
@@ -125,16 +134,46 @@ public class RecoBankWriter {
 		return bank;
 	}
 
+	private static List<Track> validKfTracks(List<Track> tracks) {
+		List<Track> valid = new ArrayList<>(tracks.size());
+		for (Track track : tracks) if (isValidKfTrack(track)) valid.add(track);
+		return valid;
+	}
+
+	/**
+	 * The banks AHDC::kffit and AHDC::kfhits of the tier-1 fit, none without a valid track. They are separate banks because
+	 * EngineProcessor writes a bank that the input dictionary knows with the columns of the input file.
+	 */
+	public DataBank[] fillKFFitBanks(DataEvent event, List<Track> tracks) {
+		List<Track> valid = validKfTracks(tracks);
+		if (valid.isEmpty()) return new DataBank[0];
+		DataBank fit = event.createBank("AHDC::kffit", valid.size());
+		int nHits = 0;
+		for (int i = 0; i < valid.size(); i++) {
+			Track track = valid.get(i);
+			fit.setInt("trackid", i, track.get_trackId());
+			fit.setFloat("chi2", i, (float) track.get_fit_chi2());
+			fit.setInt("ndf", i, track.get_fit_ndf());
+			nHits += track.getHits().size();
+		}
+		if (nHits == 0) return new DataBank[] {fit};
+		DataBank hits = event.createBank("AHDC::kfhits", nHits);
+		int row = 0;
+		for (Track track : valid) {
+			for (Hit hit : track.getHits()) {
+				hits.setShort("id", row, (short) hit.getId());
+				hits.setInt("trackid", row, track.get_trackId());
+				hits.setFloat("weight", row++, (float) hit.getDafWeight());
+			}
+		}
+		return new DataBank[] {fit, hits};
+	}
+
 	/// Here the relavant informations of the tracks are filled in the Kalman Filter
 	public DataBank fillAHDCKFTrackBank(DataEvent event, ArrayList<Track> tracks) {
 		if (tracks == null || tracks.isEmpty()) return null;
 
-		List<Track> validKfTracks = new ArrayList<>(tracks.size());
-		for (Track track : tracks) {
-			if (isValidKfTrack(track)) {
-				validKfTracks.add(track);
-			}
-		}
+		List<Track> validKfTracks = validKfTracks(tracks);
 		if (validKfTracks.isEmpty()) return null;
 
 		DataBank bank = event.createBank("AHDC::kftrack", validKfTracks.size());

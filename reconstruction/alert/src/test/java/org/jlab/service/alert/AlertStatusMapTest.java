@@ -203,7 +203,7 @@ public class AlertStatusMapTest {
     /** Components of the wedge hits found in the event, which has no bar channels. */
     private static List<Integer> wedges(DataEvent event, IndexedTable status) {
         HitFinder finder = new HitFinder();
-        finder.findHits(event, new AlertTOFFactory().createDetectorCLAS(ZERO_CP), 0f, null, null, 11, status);
+        finder.findHits(event, new AlertTOFFactory().createDetectorCLAS(ZERO_CP), 0f, null, null, 11, null, status);
         List<Integer> kept = new ArrayList<>();
         for (ATOFHit h : finder.getWedgeHits()) kept.add(h.getComponent());
         return kept;

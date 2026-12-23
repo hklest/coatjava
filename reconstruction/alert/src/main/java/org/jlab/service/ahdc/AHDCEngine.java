@@ -8,6 +8,7 @@ import org.jlab.io.hipo.HipoDataSync;
 import org.jlab.rec.ahdc.Banks.RecoBankWriter;
 import org.jlab.rec.ahdc.Hit.Hit;
 import org.jlab.rec.ahdc.Hit.HitReader;
+import org.jlab.rec.alert.AlertTier1;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -19,6 +20,7 @@ import org.jlab.detector.calib.utils.DatabaseConstantProvider;
 import org.jlab.geom.detector.alert.AHDC.AlertDCDetector;
 import org.jlab.geom.detector.alert.AHDC.AlertDCFactory;
 import org.jlab.utils.groups.IndexedTable;
+import org.jlab.detector.pulse.HipoExtractor;
 import org.jlab.detector.pulse.ModeAHDC;
 
 /** AHDCEngine reconstruction service.
@@ -32,7 +34,7 @@ public class AHDCEngine extends ReconstructionEngine {
     static final Logger LOGGER = Logger.getLogger(AHDCEngine.class.getName());
 
     private AlertDCDetector AHDCdet = null;
-    private ModeAHDC ahdcExtractor = new ModeAHDC();
+    private HipoExtractor ahdcExtractor = new ModeAHDC();
 
     // AHDC calibration tables (instance-level, refreshed on run change)
     private IndexedTable ahdcTimeOffsetsTable;
@@ -42,6 +44,8 @@ public class AHDCEngine extends ReconstructionEngine {
     private IndexedTable ahdcTimeOverThresholdTable;
     private volatile IndexedTable ahdcStatusTable;
     private boolean statusApply = false;
+    /** hcTier1 key of this engine, null before init(). */
+    private Boolean tier1 = null;
 
     int Run = -1;
 
@@ -127,6 +131,10 @@ public class AHDCEngine extends ReconstructionEngine {
     @Override
     public boolean init() {
 
+        tier1 = AlertTier1.configure(this.getEngineConfigString(AlertTier1.YAML_KEY));
+        // the tier-1 switch selects the high-occupancy pulse extraction
+        ahdcExtractor = AlertTier1.on() ? new ModeAHDC(true) : new ModeAHDC();
+
         Map<String, Integer> tableMap = new HashMap<>();
         tableMap.put("/calibration/alert/ahdc/time_offsets", 3);
         tableMap.put("/calibration/alert/ahdc/time_to_distance_wire", 3);
@@ -146,7 +154,7 @@ public class AHDCEngine extends ReconstructionEngine {
     @Override
     public boolean processDataEventUser(DataEvent event) {
 
-        if (getFatal()) return false; // recon-util does not check it
+        if (getFatal() || !AlertTier1.agrees(this, tier1)) return false; // recon-util does not check getFatal()
 
         ahdcExtractor.update(30, null, event, "AHDC::wf", "AHDC::adc");
 
@@ -176,6 +184,8 @@ public class AHDCEngine extends ReconstructionEngine {
 
             RecoBankWriter writer = new RecoBankWriter();
             DataBank recoHitsBank = writer.fillAHDCHitsBank(event, AHDC_Hits);
+            // rerunning on reconstructed input: replace, don't duplicate, an existing hits bank
+            if (AlertTier1.on() && event.hasBank("AHDC::hits")) event.removeBank("AHDC::hits");
             if (recoHitsBank != null) event.appendBank(recoHitsBank);
         }
         return true;
